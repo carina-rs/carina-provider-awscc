@@ -70,21 +70,10 @@ pub fn validate_resource(
     let schema = registry
         .get("awscc", schema.parts().resource_type, SchemaKind::Resource)
         .unwrap();
-    let classified = attributes
-        .iter()
-        .map(|(name, value)| {
-            (
-                name.clone(),
-                value
-                    .knowledge(&carina_core::resource::knowledge::KnowledgeContext::validation())
-                    .unwrap()
-                    .into_classification(),
-            )
-        })
-        .collect();
+    let values = attributes.into_iter().collect();
     carina_core::test_utils::admit_resource_attributes(
         schema,
-        &classified,
+        &values,
         &|_value| false,
         &custom_types,
     )

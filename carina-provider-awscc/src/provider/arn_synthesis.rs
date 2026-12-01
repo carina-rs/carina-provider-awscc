@@ -9,7 +9,7 @@
 //! reconstructs those ARNs from the resource id plus the caller's account
 //! id.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use super::read_back::ReadFailure;
 use crate::partition::Partition;
@@ -52,7 +52,7 @@ pub(crate) fn partition_for_region(region: Option<&str>) -> &'static str {
 /// call entirely.
 pub(crate) fn pending_cloudfront_distribution_arn(
     resource_type: &str,
-    attributes: &HashMap<String, Value>,
+    attributes: &BTreeMap<String, Value>,
     partition: &str,
     account_id: &str,
 ) -> Option<Value> {
@@ -75,7 +75,7 @@ pub(crate) fn pending_cloudfront_distribution_arn(
 /// The read-back declaration controls completeness when synthesis needs more data.
 pub(crate) fn pending_iam_role_arn(
     resource_type: &str,
-    attributes: &HashMap<String, Value>,
+    attributes: &BTreeMap<String, Value>,
     partition: &str,
     account_id: &str,
 ) -> Option<Value> {
@@ -92,7 +92,7 @@ pub(crate) fn pending_iam_role_arn(
     )))
 }
 
-fn string_attr<'a>(attributes: &'a HashMap<String, Value>, name: &str) -> Option<&'a str> {
+fn string_attr<'a>(attributes: &'a BTreeMap<String, Value>, name: &str) -> Option<&'a str> {
     match attributes.get(name) {
         Some(Value::Concrete(ConcreteValue::String(value))) => Some(value.expose_plaintext()),
         _ => None,
@@ -103,7 +103,7 @@ fn string_attr<'a>(attributes: &'a HashMap<String, Value>, name: &str) -> Option
 /// `(resource_type, attributes)` pair. Extracted as a pure predicate so the
 /// "non-distribution reads — and distribution reads with no id — never call
 /// STS" invariant can be unit-tested without instantiating a real provider.
-pub(crate) fn needs_synthesis(resource_type: &str, attributes: &HashMap<String, Value>) -> bool {
+pub(crate) fn needs_synthesis(resource_type: &str, attributes: &BTreeMap<String, Value>) -> bool {
     if attributes.contains_key("arn") {
         return false;
     }
@@ -123,7 +123,7 @@ impl AwsccProvider {
     pub(crate) async fn synthesize_read_attributes(
         &self,
         resource_type: &str,
-        attributes: &mut HashMap<String, Value>,
+        attributes: &mut BTreeMap<String, Value>,
     ) -> Result<(), ReadFailure> {
         if !needs_synthesis(resource_type, attributes) {
             return Ok(());
@@ -289,8 +289,8 @@ mod tests {
         );
     }
 
-    fn attrs_with_id(id: &str) -> HashMap<String, Value> {
-        let mut a = HashMap::new();
+    fn attrs_with_id(id: &str) -> BTreeMap<String, Value> {
+        let mut a = BTreeMap::new();
         a.insert(
             "id".to_string(),
             Value::Concrete(ConcreteValue::String(id.to_string().into())),
@@ -337,7 +337,7 @@ mod tests {
 
     #[test]
     fn pending_arn_returns_none_when_id_missing() {
-        let attrs = HashMap::new();
+        let attrs = BTreeMap::new();
         assert!(
             pending_cloudfront_distribution_arn(
                 "cloudfront.Distribution",
@@ -363,8 +363,8 @@ mod tests {
         );
     }
 
-    fn attrs_with_role(path: Option<&str>, role_name: Option<&str>) -> HashMap<String, Value> {
-        let mut attrs = HashMap::new();
+    fn attrs_with_role(path: Option<&str>, role_name: Option<&str>) -> BTreeMap<String, Value> {
+        let mut attrs = BTreeMap::new();
         if let Some(path) = path {
             attrs.insert(
                 "path".to_string(),
@@ -430,7 +430,7 @@ mod tests {
 
     #[test]
     fn needs_synthesis_false_when_id_missing() {
-        let attrs = HashMap::new();
+        let attrs = BTreeMap::new();
         assert!(!needs_synthesis("cloudfront.Distribution", &attrs));
     }
 

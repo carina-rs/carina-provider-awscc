@@ -4,7 +4,10 @@
 //! between DSL resources and the Cloud Control API. It handles attribute mapping,
 //! tags, special cases, and default values.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
+
+#[cfg(test)]
+use std::collections::HashMap;
 use std::future::Future;
 use std::time::Duration;
 
@@ -125,12 +128,12 @@ pub trait CcIssuedCreate {
     fn succeeded(
         self,
         identifier: AppliedIdentifier,
-        attributes: HashMap<String, Value>,
+        attributes: BTreeMap<String, Value>,
     ) -> Result<Self::Step, Self::Verdict>;
     fn partial(
         self,
         identifier: AppliedIdentifier,
-        attributes: HashMap<String, Value>,
+        attributes: BTreeMap<String, Value>,
         reason: ProviderError,
         missing_attributes: NonEmptyAttributeNames,
     ) -> Result<Self::Step, Self::Verdict>;
@@ -220,7 +223,7 @@ pub trait CcResumedCreate {
     fn partial(
         self,
         identifier: AppliedIdentifier,
-        attributes: HashMap<String, Value>,
+        attributes: BTreeMap<String, Value>,
         reason: ProviderError,
         missing_attributes: NonEmptyAttributeNames,
     ) -> Result<Self::Step, Self::Verdict>;
@@ -410,6 +413,8 @@ impl CcPollAttempt for PollAttempt {
     }
 }
 
+// Core live create handles still require HashMap and immediately store these
+// values in AppliedState's ordered attributes. Keep the conversion at that API.
 impl CcIssuedCreate for IssuedCreate {
     type Step = CoreCreateStep;
     type Verdict = CreateFailure;
@@ -421,23 +426,24 @@ impl CcIssuedCreate for IssuedCreate {
     fn succeeded(
         self,
         identifier: AppliedIdentifier,
-        attributes: HashMap<String, Value>,
+        attributes: BTreeMap<String, Value>,
     ) -> Result<Self::Step, Self::Verdict> {
         Ok(CoreCreateStep::Done(
-            self.canonicalize(identifier).succeeded(attributes),
+            self.canonicalize(identifier)
+                .succeeded(attributes.into_iter().collect()),
         ))
     }
 
     fn partial(
         self,
         identifier: AppliedIdentifier,
-        attributes: HashMap<String, Value>,
+        attributes: BTreeMap<String, Value>,
         reason: ProviderError,
         missing_attributes: NonEmptyAttributeNames,
     ) -> Result<Self::Step, Self::Verdict> {
         let finishing = self.canonicalize(identifier);
         Ok(CoreCreateStep::Done(finishing.partial(
-            attributes,
+            attributes.into_iter().collect(),
             partial_read_diagnostic(reason, missing_attributes),
         )))
     }
@@ -536,14 +542,14 @@ impl CcResumedCreate for ResumedCreate {
     fn partial(
         self,
         identifier: AppliedIdentifier,
-        attributes: HashMap<String, Value>,
+        attributes: BTreeMap<String, Value>,
         reason: ProviderError,
         missing_attributes: NonEmptyAttributeNames,
     ) -> Result<Self::Step, Self::Verdict> {
         let diagnostic = partial_read_diagnostic(reason, missing_attributes);
         Ok(CoreResumeStep::Done(
             self.canonicalize(identifier)
-                .partial(attributes, diagnostic),
+                .partial(attributes.into_iter().collect(), diagnostic),
         ))
     }
 
@@ -656,23 +662,24 @@ impl CcIssuedCreate for ResentIssuedCreate {
     fn succeeded(
         self,
         identifier: AppliedIdentifier,
-        attributes: HashMap<String, Value>,
+        attributes: BTreeMap<String, Value>,
     ) -> Result<Self::Step, Self::Verdict> {
         Ok(CoreResumeStep::Done(
-            self.canonicalize(identifier).succeeded(attributes),
+            self.canonicalize(identifier)
+                .succeeded(attributes.into_iter().collect()),
         ))
     }
 
     fn partial(
         self,
         identifier: AppliedIdentifier,
-        attributes: HashMap<String, Value>,
+        attributes: BTreeMap<String, Value>,
         reason: ProviderError,
         missing_attributes: NonEmptyAttributeNames,
     ) -> Result<Self::Step, Self::Verdict> {
         let finishing = self.canonicalize(identifier);
         Ok(CoreResumeStep::Done(finishing.partial(
-            attributes,
+            attributes.into_iter().collect(),
             partial_read_diagnostic(reason, missing_attributes),
         )))
     }
@@ -721,17 +728,17 @@ impl CcIssuedCreate for ResentIssuedCreate {
 pub(super) enum CreateCompletion<A = Value> {
     Success {
         identifier: AppliedIdentifier,
-        attributes: HashMap<String, A>,
+        attributes: BTreeMap<String, A>,
     },
     Partial {
         identifier: AppliedIdentifier,
-        attributes: HashMap<String, A>,
+        attributes: BTreeMap<String, A>,
         reason: ProviderError,
         missing_attributes: NonEmptyAttributeNames,
     },
     ReadBackPending {
         continuation: ReadBackContinuation,
-        attributes: HashMap<String, A>,
+        attributes: BTreeMap<String, A>,
         reason: ProviderError,
         missing_attributes: NonEmptyAttributeNames,
     },
@@ -1580,7 +1587,11 @@ impl AwsccProvider {
             &resource.id,
             config,
             wait_identifier.clone(),
-            resource.resolved_attributes(),
+            resource
+                .attributes
+                .iter()
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect(),
             read_back,
             ReadBackKind::Create,
             |attributes| create_read_back_values(&resource.id, attributes),
@@ -2331,7 +2342,7 @@ impl AwsccProvider {
         id: &ResourceId,
         config: &AwsccSchemaConfig,
         identifier: &AppliedIdentifier,
-        fallback: HashMap<String, SnapshotValue>,
+        fallback: BTreeMap<String, SnapshotValue>,
         patch_plan: UpdatePatchPlan,
         step: OperationStep<WaitOutcome, ProviderError, CcRequestPhase>,
         poll_request: PollRequest,
@@ -2374,7 +2385,7 @@ impl AwsccProvider {
         id: &ResourceId,
         config: &AwsccSchemaConfig,
         identifier: &AppliedIdentifier,
-        fallback: HashMap<String, SnapshotValue>,
+        fallback: BTreeMap<String, SnapshotValue>,
         read_back: Result<ReadOutcome, ReadFailure>,
         patch_plan: &UpdatePatchPlan,
         handler_failure: Option<&str>,
@@ -2779,13 +2790,13 @@ enum ReadBackKind {
 }
 
 enum ReadBackObservation<A> {
-    Found(HashMap<String, A>),
+    Found(BTreeMap<String, A>),
     Incomplete(CreateCompletion<A>),
 }
 
 fn missing_schema_attributes<A>(
     config: &AwsccSchemaConfig,
-    attributes: &HashMap<String, A>,
+    attributes: &BTreeMap<String, A>,
 ) -> Vec<String> {
     config
         .schema
@@ -2801,10 +2812,10 @@ fn classify_read_back<A>(
     id: &ResourceId,
     config: &AwsccSchemaConfig,
     identifier: AppliedIdentifier,
-    fallback: HashMap<String, A>,
+    fallback: BTreeMap<String, A>,
     read: Result<ReadOutcome, ReadFailure>,
     kind: ReadBackKind,
-    observed_attributes: impl Fn(HashMap<String, SnapshotValue>) -> ProviderResult<HashMap<String, A>>,
+    observed_attributes: impl Fn(BTreeMap<String, SnapshotValue>) -> ProviderResult<BTreeMap<String, A>>,
 ) -> ReadBackObservation<A> {
     if let Err(error) = validate_declarations(id, config) {
         return ReadBackObservation::Incomplete(CreateCompletion::Failed { identifier, error });
@@ -2903,7 +2914,7 @@ fn classify_read_back<A>(
 fn incomplete_read_back<A>(
     id: &ResourceId,
     identifier: AppliedIdentifier,
-    attributes: HashMap<String, A>,
+    attributes: BTreeMap<String, A>,
     reason: ProviderError,
     missing: Vec<String>,
     transience: Transience,
@@ -2943,7 +2954,7 @@ fn add_update_confirmation(
     handler_failure: Option<&str>,
     observed: bool,
 ) -> CreateCompletion<SnapshotValue> {
-    let update = |attributes: &HashMap<String, SnapshotValue>,
+    let update = |attributes: &BTreeMap<String, SnapshotValue>,
                   reason: ProviderError,
                   missing: NonEmptyAttributeNames| {
         let missing_sent = patch_plan
@@ -3014,7 +3025,7 @@ fn add_update_confirmation(
 fn post_update_attributes(
     from: &State<impl StateValueLeaf>,
     patch: &UpdatePatch,
-) -> HashMap<String, SnapshotValue> {
+) -> BTreeMap<String, SnapshotValue> {
     use carina_core::provider::PatchOp;
     let mut attributes = from.to_snapshot().attributes;
     for op in &patch.ops {
@@ -3036,8 +3047,8 @@ fn post_update_attributes(
 /// passes through this conversion. Preserve the selected attribute's typed cause.
 fn create_read_back_values(
     id: &ResourceId,
-    attributes: HashMap<String, SnapshotValue>,
-) -> ProviderResult<HashMap<String, Value>> {
+    attributes: BTreeMap<String, SnapshotValue>,
+) -> ProviderResult<BTreeMap<String, Value>> {
     attributes
         .into_iter()
         .map(|(key, value)| {
@@ -3058,7 +3069,7 @@ fn create_read_back_values(
 fn canonicalize_identifier_from_read(
     config: &AwsccSchemaConfig,
     id: &ResourceId,
-    attributes: &HashMap<String, Value>,
+    attributes: &BTreeMap<String, Value>,
 ) -> ProviderResult<Option<AppliedIdentifier>> {
     let mut segments = Vec::with_capacity(config.primary_identifier.len());
     for attr in config.primary_identifier {
@@ -3084,7 +3095,7 @@ fn canonicalize_identifier_from_read(
 
 fn missing_primary_identifier_attributes(
     config: &AwsccSchemaConfig,
-    attributes: &HashMap<String, Value>,
+    attributes: &BTreeMap<String, Value>,
 ) -> Vec<String> {
     config
         .primary_identifier
@@ -3122,7 +3133,7 @@ fn primary_identifier_segment(value: &Value) -> Option<String> {
 fn update_outcome_from_read_back(
     id: &ResourceId,
     identifier: &AppliedIdentifier,
-    attributes: HashMap<String, SnapshotValue>,
+    attributes: BTreeMap<String, SnapshotValue>,
     patch_plan: &UpdatePatchPlan,
     handler_failure: Option<&str>,
 ) -> UpdateOutcome {
@@ -3223,8 +3234,8 @@ fn map_aws_props_to_attributes(
     schema_attributes: &BTreeMap<String, CompiledAttributeSchema>,
     resource_type: &str,
     defs: &std::collections::BTreeMap<String, CompiledAttributeType>,
-) -> HashMap<String, Value> {
-    let mut attributes = HashMap::new();
+) -> BTreeMap<String, Value> {
+    let mut attributes = BTreeMap::new();
     let schema_view = defs.iter().fold(
         CompiledResourceSchema::new(resource_type),
         |schema, (name, attr_type)| schema.with_def(name.clone(), attr_type.clone()),
@@ -3555,7 +3566,11 @@ mod tests {
         assert_eq!(state.identifier().as_str(), "partial-bucket");
         assert_eq!(
             state.attributes(),
-            &resource.to_snapshot().resolved_attributes()
+            &resource
+                .to_snapshot()
+                .attributes
+                .into_iter()
+                .collect::<BTreeMap<_, _>>()
         );
         let expected: Vec<_> = get_schema_config("s3.Bucket")
             .unwrap()
@@ -3649,8 +3664,7 @@ mod tests {
             id,
             entries
                 .into_iter()
-                .map(|(key, value)| (key.to_string(), value))
-                .collect(),
+                .map(|(key, value)| (key.to_string(), value)),
         )
     }
 
@@ -3900,7 +3914,7 @@ mod tests {
         fn succeeded(
             self,
             _identifier: AppliedIdentifier,
-            _attributes: HashMap<String, Value>,
+            _attributes: BTreeMap<String, Value>,
         ) -> Result<Self::Step, Self::Verdict> {
             Ok(())
         }
@@ -3908,7 +3922,7 @@ mod tests {
         fn partial(
             self,
             _identifier: AppliedIdentifier,
-            _attributes: HashMap<String, Value>,
+            _attributes: BTreeMap<String, Value>,
             _reason: ProviderError,
             _missing_attributes: NonEmptyAttributeNames,
         ) -> Result<Self::Step, Self::Verdict> {
@@ -4812,18 +4826,20 @@ mod tests {
             if let Some(observed) = observed.attributes().get(key) {
                 // The boundary merge is shallow: a returned root replaces the
                 // entire historical object, including its omitted table_arn.
-                let expected = protocol_convert::try_core_to_protocol_persisted_value_map(
-                    &HashMap::from([(key.into(), observed.clone())]),
-                )
-                .unwrap();
+                let expected =
+                    protocol_convert::try_core_to_protocol_persisted_value_map(&BTreeMap::from([
+                        (key.into(), observed.clone()),
+                    ]))
+                    .unwrap();
                 assert_eq!(persisted.get(key), expected.get(key));
             } else {
                 // An entirely absent root is retained at the boundary, exactly
                 // like arn; af3d9ff does not prune its historical children.
-                let expected = protocol_convert::try_core_to_protocol_persisted_value_map(
-                    &HashMap::from([(key.into(), historical)]),
-                )
-                .unwrap();
+                let expected =
+                    protocol_convert::try_core_to_protocol_persisted_value_map(&BTreeMap::from([
+                        (key.into(), historical),
+                    ]))
+                    .unwrap();
                 assert_eq!(persisted.get(key), expected.get(key));
             }
         }
@@ -4834,7 +4850,7 @@ mod tests {
         let id = partial_update_bucket_state().id;
         let error = create_read_back_values(
             &id,
-            HashMap::from([("bucket_name".into(), persisted_secret_snapshot())]),
+            BTreeMap::from([("bucket_name".into(), persisted_secret_snapshot())]),
         )
         .expect_err("a consumed attribute must report an unavailable secret");
         assert!(
@@ -5772,7 +5788,9 @@ mod tests {
             state.attributes(),
             &partial_create_bucket_resource()
                 .to_snapshot()
-                .resolved_attributes()
+                .attributes
+                .into_iter()
+                .collect::<BTreeMap<_, _>>()
         );
         assert_eq!(
             diagnostic.clone().into_host_for_test().reason().to_string(),
@@ -6078,7 +6096,7 @@ mod tests {
     fn update_confirmation_retains_rendered_reason_and_cause() {
         let completion = CreateCompletion::Partial {
             identifier: test_identifier("partial-bucket"),
-            attributes: HashMap::new(),
+            attributes: BTreeMap::new(),
             reason: ProviderError::api_error_caused_by(
                 "read denied",
                 std::io::Error::other("reason witness"),

@@ -4,7 +4,7 @@
 //! outside the generic schema-driven mapping. This module centralizes those
 //! special cases for read, create, and delete operations.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use carina_core::provider::ProviderResult;
 use carina_core::resource::{
@@ -25,7 +25,7 @@ impl AwsccProvider {
         &self,
         resource_type: &str,
         props: &serde_json::Value,
-        attributes: &mut HashMap<String, Value>,
+        attributes: &mut BTreeMap<String, Value>,
     ) {
         match resource_type {
             "ec2.InternetGateway" => {

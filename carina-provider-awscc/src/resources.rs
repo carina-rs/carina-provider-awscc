@@ -288,25 +288,15 @@ mod tests {
 
         let mut registry = SchemaRegistry::new();
         registry.insert("awscc", config.schema.clone());
-        let classified = attributes
+        let values = attributes
             .iter()
-            .map(|(name, value)| {
-                (
-                    name.clone(),
-                    value
-                        .knowledge(
-                            &carina_core::resource::knowledge::KnowledgeContext::validation(),
-                        )
-                        .unwrap()
-                        .into_classification(),
-                )
-            })
+            .map(|(name, value)| (name.clone(), value.clone()))
             .collect();
         carina_core::test_utils::admit_resource_attributes(
             registry
                 .get("awscc", "ec2.VpcGatewayAttachment", SchemaKind::Resource)
                 .expect("gateway attachment schema must be registered"),
-            &classified,
+            &values,
             &|_| false,
             &CUSTOM_TYPES,
         )

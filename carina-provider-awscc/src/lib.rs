@@ -41,7 +41,10 @@ pub use sdk_config::BoundedSdkConfig;
 
 use std::collections::BTreeMap;
 
+#[cfg(test)]
 use indexmap::IndexMap;
+
+use carina_core::parser::ConfigurationAttributes;
 
 use carina_core::effect::PlanOp;
 use carina_core::provider::{
@@ -176,63 +179,6 @@ impl ProviderNormalizer for AwsccNormalizer {
 /// Factory for creating and configuring the AWSCC Provider
 pub struct AwsccProviderFactory;
 
-/// Minimal factory used by checked-preparation tests.
-///
-/// The real schema declaration comes from the test's `SchemaRegistry`; the
-/// preparation context only needs an `awscc` factory owner to dispatch that
-/// declaration's attached validator.
-#[cfg(test)]
-pub(crate) struct OwnerOnlyAwsccFactory;
-
-#[cfg(test)]
-impl ProviderFactory for OwnerOnlyAwsccFactory {
-    fn name(&self) -> &str {
-        "awscc"
-    }
-
-    fn display_name(&self) -> &str {
-        "AWS Cloud Control schema-only test factory"
-    }
-
-    fn provider_config_attribute_types(&self) -> ValidatedConfigSchema {
-        ValidatedConfigSchema::default()
-    }
-
-    fn validate_config(
-        &self,
-        _attributes: &CanonicalProviderConfigAttributes,
-        _inputs: &ProviderValidationInputs,
-    ) -> ProviderResult<()> {
-        Ok(())
-    }
-
-    fn create_provider(
-        &self,
-        _session: &ProviderSession,
-        _initialize_outcome: InitializeOutcomeMint,
-    ) -> BoxFuture<'_, ProviderResult<ProviderInitialization>> {
-        Box::pin(async {
-            Err(ProviderError::internal(
-                "schema-only test factory cannot create providers",
-            ))
-        })
-    }
-
-    fn schemas(&self) -> Vec<ValidatedResourceSchema> {
-        Vec::new()
-    }
-
-    fn schema_witness(&self) -> ValidatedProviderSchemaWitness {
-        ValidatedProviderSchemaWitness::new(
-            Vec::new(),
-            ValidatedConfigSchema::default(),
-            Default::default(),
-            schemas::assignability_edges(),
-        )
-        .expect("empty schema-only provider witness must be valid")
-    }
-}
-
 impl ProviderFactory for AwsccProviderFactory {
     fn name(&self) -> &str {
         "awscc"
@@ -240,23 +186,6 @@ impl ProviderFactory for AwsccProviderFactory {
 
     fn display_name(&self) -> &str {
         "AWS Cloud Control provider"
-    }
-
-    fn provider_config_attribute_types(&self) -> ValidatedConfigSchema {
-        use carina_core::schema::AttributeType;
-        let mut types = BTreeMap::new();
-        types.insert("region".to_string(), crate::schemas::catalog::aws_region());
-        types.insert(
-            "allowed_account_ids".to_string(),
-            AttributeType::unordered_list(AttributeType::string()),
-        );
-        types.insert(
-            "forbidden_account_ids".to_string(),
-            AttributeType::unordered_list(AttributeType::string()),
-        );
-        types.insert("assume_role".to_string(), assume_role_attribute_type());
-        ValidatedConfigSchema::validate(types)
-            .expect("AWSCC provider config schema must pass admission")
     }
 
     fn validate_config(
@@ -289,13 +218,7 @@ impl ProviderFactory for AwsccProviderFactory {
         // produces an independent `AwsccProvider`. The host uses the
         // binding name as a cache key in `WasmProviderFactory`; for
         // in-process factories the constructed-fresh shape is enough.
-        let Some(config) = session.configuration() else {
-            return Box::pin(async {
-                Err(ProviderError::invalid_input(
-                    "AWSCC provider configuration is required",
-                ))
-            });
-        };
+        let config = session.configuration();
         let region =
             carina_core::utils::extract_region_from_attrs(config.attributes(), "ap-northeast-1");
         let cfg = extract_provider_config(config.attributes());
@@ -312,6 +235,7 @@ impl ProviderFactory for AwsccProviderFactory {
     fn create_normalizer(
         &self,
         _session: &ProviderSession,
+        _initialize_outcome: InitializeOutcomeMint,
     ) -> BoxFuture<'_, ProviderResult<Box<dyn ProviderNormalizer>>> {
         Box::pin(async { Ok(Box::new(AwsccNormalizer) as Box<dyn ProviderNormalizer>) })
     }
@@ -342,6 +266,24 @@ impl ProviderFactory for AwsccProviderFactory {
     // or string-keyed dispatch is needed.
 }
 
+/// Configuration declaration owned by the aggregate provider schema witness.
+pub(crate) fn provider_config_schema() -> ValidatedConfigSchema {
+    use carina_core::schema::AttributeType;
+    let mut types = BTreeMap::new();
+    types.insert("region".to_string(), crate::schemas::catalog::aws_region());
+    types.insert(
+        "allowed_account_ids".to_string(),
+        AttributeType::unordered_list(AttributeType::string()),
+    );
+    types.insert(
+        "forbidden_account_ids".to_string(),
+        AttributeType::unordered_list(AttributeType::string()),
+    );
+    types.insert("assume_role".to_string(), assume_role_attribute_type());
+    ValidatedConfigSchema::validate(types)
+        .expect("AWSCC provider config schema must pass admission")
+}
+
 // =============================================================================
 // Provider Trait Implementation
 // =============================================================================
@@ -349,9 +291,11 @@ impl ProviderFactory for AwsccProviderFactory {
 /// Extract the account-guard policy from a provider's configuration
 /// attributes. Treats unset / non-list / non-string-element values as
 /// "absent", consistent with the schema declared in
-/// `provider_config_attribute_types` — the host enforces the declared
+/// `provider_config_schema` — the host enforces the declared
 /// types before reaching the provider, so this is a defensive parse.
-pub(crate) fn extract_provider_config(attributes: &IndexMap<String, Value>) -> AwsccProviderConfig {
+pub(crate) fn extract_provider_config(
+    attributes: &ConfigurationAttributes<Value>,
+) -> AwsccProviderConfig {
     // `assume_role` is parsed here without surfacing parse errors —
     // `validate_config` runs first on the host side and would have
     // rejected a malformed block before reaching this code path. Fall
@@ -397,7 +341,7 @@ fn assume_role_attribute_type() -> carina_core::schema::AttributeType {
 /// elements are dropped silently — the host enforces type before we
 /// see the value here. Used by both `extract_provider_config` and the
 /// cross-account guardrail in `validate_config`.
-fn extract_string_list_attr(attributes: &IndexMap<String, Value>, key: &str) -> Vec<String> {
+fn extract_string_list_attr(attributes: &ConfigurationAttributes<Value>, key: &str) -> Vec<String> {
     match attributes.get(key) {
         Some(Value::Concrete(ConcreteValue::List(items))) => items
             .iter()
@@ -534,7 +478,7 @@ mod tests {
 
     #[test]
     fn extract_provider_config_reads_both_lists() {
-        let mut attrs: IndexMap<String, Value> = IndexMap::new();
+        let mut attrs: ConfigurationAttributes<Value> = ConfigurationAttributes::new();
         attrs.insert(
             "allowed_account_ids".to_string(),
             Value::Concrete(ConcreteValue::List(vec![
@@ -559,7 +503,7 @@ mod tests {
 
     #[test]
     fn extract_provider_config_defaults_to_empty_when_unset() {
-        let attrs: IndexMap<String, Value> = IndexMap::new();
+        let attrs: ConfigurationAttributes<Value> = ConfigurationAttributes::new();
         let cfg = extract_provider_config(&attrs);
         assert!(cfg.allowed_account_ids.is_empty());
         assert!(cfg.forbidden_account_ids.is_empty());
@@ -568,7 +512,8 @@ mod tests {
     #[test]
     fn provider_config_attribute_types_declares_account_id_lists() {
         let factory = AwsccProviderFactory;
-        let types = factory.provider_config_attribute_types();
+        let witness = factory.schema_witness();
+        let types = witness.config();
         assert!(matches!(
             types.parts().get("allowed_account_ids").map(|t| t
                 .shape_ref_free()
@@ -592,7 +537,8 @@ mod tests {
         // assume_role blocks — this test prevents that regression
         // (awscc#260).
         let factory = AwsccProviderFactory;
-        let types = factory.provider_config_attribute_types();
+        let witness = factory.schema_witness();
+        let types = witness.config();
         let ty = types
             .parts()
             .get("assume_role")
@@ -635,7 +581,8 @@ mod tests {
     #[test]
     fn extract_region_reads_provider_ready_canonical_enum() {
         let factory = AwsccProviderFactory;
-        let config = factory.provider_config_attribute_types();
+        let witness = factory.schema_witness();
+        let config = witness.config();
         let region_type = config
             .rootless_type("region")
             .expect("region provider config type");
@@ -648,7 +595,7 @@ mod tests {
             Value::Concrete(ConcreteValue::CanonicalEnum(value))
                 if value.api_value() == "us-west-2"
         ));
-        let attributes = IndexMap::from([("region".to_string(), region)]);
+        let attributes = IndexMap::from([("region".to_string(), region)]).into();
 
         assert_eq!(
             carina_core::utils::extract_region_from_attrs(&attributes, "ap-northeast-1"),
@@ -661,7 +608,8 @@ mod tests {
         let attributes = IndexMap::from([(
             "region".to_string(),
             Value::Concrete(ConcreteValue::String("awscc.Region.us_west_2".into())),
-        )]);
+        )])
+        .into();
 
         assert_eq!(
             carina_core::utils::extract_region_from_attrs(&attributes, "ap-northeast-1"),
@@ -742,7 +690,7 @@ mod tests {
     #[test]
     fn validate_config_accepts_assume_role_in_allowed_account() {
         let factory = AwsccProviderFactory;
-        let mut attrs: IndexMap<String, Value> = IndexMap::new();
+        let mut attrs: ConfigurationAttributes<Value> = ConfigurationAttributes::new();
         attrs.insert(
             "allowed_account_ids".to_string(),
             list_of(&["412038850359"]),
@@ -762,7 +710,6 @@ mod tests {
             &factory,
             factory.name(),
             &attrs,
-            &factory.provider_config_attribute_types(),
         )
         .expect("matching allowed_account_ids must validate");
     }
@@ -770,7 +717,7 @@ mod tests {
     #[test]
     fn validate_config_rejects_assume_role_outside_allowed_account() {
         let factory = AwsccProviderFactory;
-        let mut attrs: IndexMap<String, Value> = IndexMap::new();
+        let mut attrs: ConfigurationAttributes<Value> = ConfigurationAttributes::new();
         attrs.insert(
             "allowed_account_ids".to_string(),
             list_of(&["111111111111"]),
@@ -790,7 +737,6 @@ mod tests {
             &factory,
             factory.name(),
             &attrs,
-            &factory.provider_config_attribute_types(),
         )
         .expect_err("cross-account role outside allowed_account_ids must fail")
         .to_string();
@@ -801,7 +747,7 @@ mod tests {
     #[test]
     fn validate_config_no_assume_role_is_noop() {
         let factory = AwsccProviderFactory;
-        let mut attrs: IndexMap<String, Value> = IndexMap::new();
+        let mut attrs: ConfigurationAttributes<Value> = ConfigurationAttributes::new();
         attrs.insert(
             "allowed_account_ids".to_string(),
             list_of(&["412038850359"]),
@@ -810,14 +756,13 @@ mod tests {
             &factory,
             factory.name(),
             &attrs,
-            &factory.provider_config_attribute_types(),
         )
         .expect("validate_config without assume_role must be a no-op");
     }
 
     #[test]
     fn extract_provider_config_reads_assume_role() {
-        let mut attrs: IndexMap<String, Value> = IndexMap::new();
+        let mut attrs: ConfigurationAttributes<Value> = ConfigurationAttributes::new();
         attrs.insert(
             "assume_role".to_string(),
             map_of(&[

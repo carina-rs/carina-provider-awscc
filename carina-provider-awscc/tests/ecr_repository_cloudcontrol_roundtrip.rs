@@ -30,7 +30,7 @@ use carina_core::resource::{ConcreteValue, Resource, Value};
 use carina_provider_awscc::AwsccProvider;
 use carina_provider_awscc::provider::AwsccProviderConfig;
 use indexmap::IndexMap;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use winterbaume_cloudcontrol::CloudControlService;
 use winterbaume_core::{MockAws, StatefulService};
@@ -167,7 +167,7 @@ async fn winterbaume_provider() -> (AwsccProvider, Arc<CloudControlService>) {
 
 fn attributes(
     entries: impl IntoIterator<Item = (&'static str, Value)>,
-) -> HashMap<String, carina_core::resource::SnapshotValue> {
+) -> BTreeMap<String, carina_core::resource::SnapshotValue> {
     entries
         .into_iter()
         .map(|(key, value)| (key.to_string(), value.to_snapshot()))

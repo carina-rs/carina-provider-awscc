@@ -189,10 +189,18 @@ fn assume_role_policy_value() -> Value {
 }
 
 fn iam_role_resource() -> Resource {
-    Resource::with_provider("awscc", "iam.Role", "role", None)
+    let resource = Resource::with_provider("awscc", "iam.Role", "role", None)
         .with_attribute("role_name_prefix", string(ROLE_NAME_PREFIX))
         .with_attribute("path", string(ROLE_PATH))
-        .with_attribute("assume_role_policy_document", assume_role_policy_value())
+        .with_attribute("assume_role_policy_document", assume_role_policy_value());
+    let mut file = carina_core::parser::ExpandedFile::<()>::default();
+    file.resources.push(resource);
+    carina_core::identifier::resolve_attr_prefixes(
+        &mut file,
+        &carina_provider_awscc::schemas::schema_registry(),
+    )
+    .expect("IAM role fixture prefixes must canonicalize before provider preparation");
+    file.resources.pop().expect("one IAM role fixture")
 }
 
 async fn provider_with_mock(service: IamRoleIdentifierCloudControl) -> AwsccProvider {

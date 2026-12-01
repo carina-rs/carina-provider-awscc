@@ -7,7 +7,7 @@ use carina_core::provider::{
 };
 use carina_core::resource::{AuthoredResource as Resource, AuthoredValue as Value, ConcreteValue};
 use carina_core::schema::Shape;
-use carina_core::validation::validate_resources;
+use carina_core::test_utils::legacy_validate_resources as validate_resources;
 use carina_provider_awscc::AwsccProviderFactory;
 
 fn string(value: &str) -> Value {
@@ -174,7 +174,7 @@ fn field_index_policies_accept_zero_or_one_policy_and_reject_two() {
             .expect_err("two field index policies must exceed the maximum");
         assert!(
             error.contains("field_index_policies")
-                && error.contains("length 2 is outside allowed range [, 1]"),
+                && error.contains("length 2 is outside allowed range unbounded..=1"),
             "expected a field index policy count error, got: {error}"
         );
     }

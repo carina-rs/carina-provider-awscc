@@ -9,7 +9,10 @@ use carina_core::schema::{AttributeSchema, ResourceSchema};
 fn native_inventory() -> Inventory {
     Inventory::schemas(
         &super::all_schemas(),
-        &crate::AwsccProviderFactory.provider_config_attribute_types(),
+        &crate::AwsccProviderFactory
+            .schema_witness()
+            .config()
+            .clone(),
     )
 }
 
@@ -146,9 +149,9 @@ fn namespace_old_full_form_enums_are_rejected_by_host() {
             .map_err(|e| e.to_string())?;
             carina_core::schema::resolve_file_block_names_with_schemas(&mut parsed, &registry)
                 .map_err(|errors| format!("{errors:?}"))?;
-            carina_core::identifier::resolve_attr_prefixes(&mut parsed.resources, &registry)
+            carina_core::identifier::resolve_attr_prefixes(&mut parsed, &registry)
                 .map_err(|error| error.to_string())?;
-            carina_core::validation::validate_resources(
+            carina_core::test_utils::legacy_validate_resources(
                 &parsed,
                 &registry,
                 &std::collections::HashSet::from(["awscc".into()]),
@@ -187,7 +190,13 @@ fn namespace_provider_region_rejects_old_full_form_through_host() {
             loaded.as_provider_context(),
         )
         .map_err(|error| error.to_string())
-        .and_then(|parsed| carina_core::validation::validate_provider_config(&parsed, &factories));
+        .and_then(|parsed| {
+            carina_core::validation::admission::configuration::provider::analyze_configs(
+                &parsed.providers,
+                &factories.iter().map(Box::as_ref).collect::<Vec<_>>(),
+            )
+            .map_err(|error| error.to_string())
+        });
         assert_eq!(result.is_ok(), accepted, "{region}: {result:?}");
     }
 }

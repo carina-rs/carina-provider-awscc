@@ -353,6 +353,7 @@ async fn execute(
         Box::new(AwsccNormalizer),
         &schemas,
     );
+    let provider_configs = carina_core::test_utils::resolved_provider_configs(&[]);
     let input = LiveExecutionInput {
         provider_context: carina_core::parser::ProviderContext::clone(
             &carina_core::parser::LoadedProviderContext::empty_for_test(),
@@ -367,7 +368,7 @@ async fn execute(
         managed_current: current,
         data_source_values: ExecutableDataSourceValues::empty(),
         normalizer: &normalizer,
-        provider_configs: &[],
+        provider_configs: &provider_configs,
         factories: &factories,
         schemas: &schemas,
         parallelism: NonZeroUsize::new(1).unwrap(),

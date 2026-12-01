@@ -19,6 +19,8 @@ use carina_provider_protocol::{OperationStep, PendingPhase};
 #[cfg(any(target_arch = "wasm32", test))]
 use carina_core::executor::normalized::NormalizedResource as CoreNormalizedResource;
 #[cfg(any(target_arch = "wasm32", test))]
+use carina_core::parser::ConfigurationAttributes;
+#[cfg(any(target_arch = "wasm32", test))]
 use carina_core::protocol_convert;
 #[cfg(any(target_arch = "wasm32", test))]
 use carina_core::provider::{
@@ -129,7 +131,7 @@ fn read_outcome_to_proto(
 
 #[cfg(any(target_arch = "wasm32", test))]
 fn issued_create_attributes_to_proto(
-    attributes: &HashMap<String, CoreValue>,
+    attributes: &BTreeMap<String, CoreValue>,
 ) -> Result<BTreeMap<String, proto::Value>, CoreProviderError> {
     let attributes = attributes
         .iter()
@@ -140,17 +142,27 @@ fn issued_create_attributes_to_proto(
                 .into_known()?;
             Ok((name.clone(), known))
         })
-        .collect::<Result<HashMap<_, _>, carina_core::resource::knowledge::KnowledgeError>>()
+        .collect::<Result<BTreeMap<_, _>, carina_core::resource::knowledge::KnowledgeError>>()
         .map_err(|error| {
             CoreProviderError::internal_caused_by("failed to encode create result", error)
         })?;
-    protocol_convert::try_core_to_protocol_value_map(&attributes)
+    attributes
+        .iter()
+        .map(|(name, value)| {
+            protocol_convert::try_core_to_protocol_value(value)
+                .map(|value| (name.clone(), value))
+                .map_err(|error| protocol_convert::ProtocolConvertError::ValuePath {
+                    segment: protocol_convert::WirePathSegment::Key(name.clone().into()),
+                    error: Box::new(error),
+                })
+        })
+        .collect::<Result<_, _>>()
         .map_err(|error| protocol_output_error("failed to encode create result", error))
 }
 
 #[cfg(any(target_arch = "wasm32", test))]
 fn partial_create_attributes_to_proto(
-    attributes: &HashMap<String, CoreValue>,
+    attributes: &BTreeMap<String, CoreValue>,
 ) -> Result<BTreeMap<String, proto::Value>, CoreProviderError> {
     let attributes = attributes
         .iter()
@@ -161,11 +173,21 @@ fn partial_create_attributes_to_proto(
                 .into_known()?;
             Ok((name.clone(), known))
         })
-        .collect::<Result<HashMap<_, _>, carina_core::resource::knowledge::KnowledgeError>>()
+        .collect::<Result<BTreeMap<_, _>, carina_core::resource::knowledge::KnowledgeError>>()
         .map_err(|error| {
             CoreProviderError::internal_caused_by("failed to encode partial create result", error)
         })?;
-    protocol_convert::try_core_to_protocol_value_map(&attributes)
+    attributes
+        .iter()
+        .map(|(name, value)| {
+            protocol_convert::try_core_to_protocol_value(value)
+                .map(|value| (name.clone(), value))
+                .map_err(|error| protocol_convert::ProtocolConvertError::ValuePath {
+                    segment: protocol_convert::WirePathSegment::Key(name.clone().into()),
+                    error: Box::new(error),
+                })
+        })
+        .collect::<Result<_, _>>()
         .map_err(|error| protocol_output_error("failed to encode partial create result", error))
 }
 
@@ -340,7 +362,7 @@ impl CcIssuedCreate for GuestIssuedCreate {
     fn succeeded(
         self,
         identifier: CoreAppliedIdentifier,
-        attributes: HashMap<String, CoreValue>,
+        attributes: BTreeMap<String, CoreValue>,
     ) -> Result<Self::Step, Self::Verdict> {
         let finishing = self.0.canonicalize(identifier);
         finish_encoded(
@@ -354,7 +376,7 @@ impl CcIssuedCreate for GuestIssuedCreate {
     fn partial(
         self,
         identifier: CoreAppliedIdentifier,
-        attributes: HashMap<String, CoreValue>,
+        attributes: BTreeMap<String, CoreValue>,
         reason: CoreProviderError,
         missing_attributes: carina_provider_awscc::provider::read_back::NonEmptyAttributeNames,
     ) -> Result<Self::Step, Self::Verdict> {
@@ -417,7 +439,7 @@ impl CcIssuedCreate for GuestPolledIssuedCreate {
     fn succeeded(
         self,
         identifier: CoreAppliedIdentifier,
-        attributes: HashMap<String, CoreValue>,
+        attributes: BTreeMap<String, CoreValue>,
     ) -> Result<Self::Step, Self::Verdict> {
         let finishing = self.0.canonicalize(identifier);
         finish_encoded(
@@ -433,7 +455,7 @@ impl CcIssuedCreate for GuestPolledIssuedCreate {
     fn partial(
         self,
         identifier: CoreAppliedIdentifier,
-        attributes: HashMap<String, CoreValue>,
+        attributes: BTreeMap<String, CoreValue>,
         reason: CoreProviderError,
         missing_attributes: carina_provider_awscc::provider::read_back::NonEmptyAttributeNames,
     ) -> Result<Self::Step, Self::Verdict> {
@@ -547,7 +569,7 @@ impl CcResumedCreate for GuestResumedCreate {
     fn partial(
         self,
         identifier: CoreAppliedIdentifier,
-        attributes: HashMap<String, CoreValue>,
+        attributes: BTreeMap<String, CoreValue>,
         reason: CoreProviderError,
         missing_attributes: carina_provider_awscc::provider::read_back::NonEmptyAttributeNames,
     ) -> Result<Self::Step, Self::Verdict> {
@@ -647,7 +669,7 @@ impl CcIssuedCreate for GuestResentIssuedCreate {
     fn succeeded(
         self,
         identifier: CoreAppliedIdentifier,
-        attributes: HashMap<String, CoreValue>,
+        attributes: BTreeMap<String, CoreValue>,
     ) -> Result<Self::Step, Self::Verdict> {
         let finishing = self.0.canonicalize(identifier);
         finish_encoded(
@@ -663,7 +685,7 @@ impl CcIssuedCreate for GuestResentIssuedCreate {
     fn partial(
         self,
         identifier: CoreAppliedIdentifier,
-        attributes: HashMap<String, CoreValue>,
+        attributes: BTreeMap<String, CoreValue>,
         reason: CoreProviderError,
         missing_attributes: carina_provider_awscc::provider::read_back::NonEmptyAttributeNames,
     ) -> Result<Self::Step, Self::Verdict> {
@@ -725,7 +747,7 @@ struct AwsccProcessProvider {
     provider: Option<AwsccProvider>,
     normalizer: AwsccNormalizer,
     #[cfg(not(target_arch = "wasm32"))]
-    diagnostic_session: carina_core::provider::ProviderSession,
+    diagnostic_inputs: carina_core::provider::ProviderValidationInputs,
 }
 
 #[cfg(any(target_arch = "wasm32", test))]
@@ -755,8 +777,7 @@ impl AwsccProcessProvider {
             provider: None,
             normalizer: AwsccNormalizer,
             #[cfg(not(target_arch = "wasm32"))]
-            diagnostic_session: carina_core::provider::ProviderPlan::state_only()
-                .session("awscc", None, None),
+            diagnostic_inputs: carina_core::provider::ProviderValidationInputs::for_schema("awscc"),
         }
     }
 
@@ -869,7 +890,7 @@ impl CarinaProvider for AwsccProcessProvider {
     }
 
     fn provider_config_attribute_types(&self) -> ValidatedConfigSchema {
-        AwsccProviderFactory.provider_config_attribute_types()
+        AwsccProviderFactory.schema_witness().config().clone()
     }
 
     fn validate_config(
@@ -884,8 +905,10 @@ impl CarinaProvider for AwsccProcessProvider {
         use carina_provider_awscc::provider::assume_role::{
             check_cross_account, extract_assume_role,
         };
-        let core_attrs = protocol_convert::protocol_to_core_value_map(attrs)
-            .map_err(provider_config_decode_error)?;
+        let core_attrs: ConfigurationAttributes<_> =
+            protocol_convert::protocol_to_core_value_map(attrs)
+                .map_err(provider_config_decode_error)?
+                .into();
         let assume_role = extract_assume_role(core_attrs.get("assume_role"))
             .map_err(CoreProviderError::invalid_input)?;
         if let Some(ar) = &assume_role {
@@ -900,18 +923,18 @@ impl CarinaProvider for AwsccProcessProvider {
         &mut self,
         attrs: &BTreeMap<String, proto::Value>,
     ) -> Result<proto::ReferenceScope, proto::ProviderError> {
-        let core_attrs = protocol_convert::protocol_to_core_value_map(attrs)
-            .map_err(provider_config_decode_error)?;
+        let core_attrs: ConfigurationAttributes<_> =
+            protocol_convert::protocol_to_core_value_map(attrs)
+                .map_err(provider_config_decode_error)?
+                .into();
         let cfg =
             extract_account_guard_config(&core_attrs).map_err(CoreProviderError::invalid_input)?;
-        let ordered_attrs: indexmap::IndexMap<_, _> = core_attrs.into_iter().collect();
-        let region =
-            carina_core::utils::extract_region_from_attrs(&ordered_attrs, "ap-northeast-1");
+        let region = carina_core::utils::extract_region_from_attrs(&core_attrs, "ap-northeast-1");
         #[cfg(target_arch = "wasm32")]
         let diagnostics = carina_plugin_sdk::ProviderDiagnostics::guest();
         #[cfg(not(target_arch = "wasm32"))]
         let diagnostics =
-            carina_plugin_sdk::ProviderDiagnostics::from_session(&self.diagnostic_session);
+            carina_plugin_sdk::ProviderDiagnostics::for_validation(&self.diagnostic_inputs);
         let provider =
             self.runtime
                 .block_on(AwsccProvider::new_with_config(&region, &cfg, diagnostics));
@@ -1344,7 +1367,7 @@ fn decode_persisted_saved_attrs(
 /// `lib.rs::extract_provider_config`.
 #[cfg(any(target_arch = "wasm32", test))]
 fn extract_account_guard_config(
-    core_attrs: &HashMap<String, CoreValue>,
+    core_attrs: &ConfigurationAttributes<CoreValue>,
 ) -> Result<AwsccProviderConfig, String> {
     let assume_role = carina_provider_awscc::provider::assume_role::extract_assume_role(
         core_attrs.get("assume_role"),
@@ -1361,7 +1384,7 @@ fn extract_account_guard_config(
 /// the host enforces the declared `list(string)` shape before we see
 /// the value.
 #[cfg(any(target_arch = "wasm32", test))]
-fn extract_string_list(attrs: &HashMap<String, CoreValue>, key: &str) -> Vec<String> {
+fn extract_string_list(attrs: &ConfigurationAttributes<CoreValue>, key: &str) -> Vec<String> {
     match attrs.get(key) {
         Some(CoreValue::Concrete(ConcreteValue::List(items))) => items
             .iter()
@@ -1729,8 +1752,8 @@ mod tests {
         }
     }
 
-    fn out_of_range_duration_attributes() -> HashMap<String, CoreValue> {
-        HashMap::from([(
+    fn out_of_range_duration_attributes() -> BTreeMap<String, CoreValue> {
+        BTreeMap::from([(
             "value".to_string(),
             CoreValue::Concrete(ConcreteValue::Duration(std::time::Duration::from_secs(
                 u64::MAX,

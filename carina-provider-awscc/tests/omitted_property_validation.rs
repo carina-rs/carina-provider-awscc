@@ -7,7 +7,7 @@ use carina_core::provider::{
 };
 use carina_core::resource::{AuthoredResource as Resource, AuthoredValue as Value, ConcreteValue};
 use carina_core::schema::SchemaRegistry;
-use carina_core::validation::validate_resources;
+use carina_core::test_utils::legacy_validate_resources as validate_resources;
 use carina_provider_awscc::AwsccProviderFactory;
 use indexmap::IndexMap;
 

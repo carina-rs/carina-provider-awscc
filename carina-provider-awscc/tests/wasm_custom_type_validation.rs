@@ -7,7 +7,7 @@ use carina_core::provider::{
 };
 use carina_core::resource::{ConcreteValue, Value};
 use carina_core::schema::SchemaKind;
-use carina_plugin_host::WasmProviderFactory;
+use carina_plugin_host::{WasmLoadNoticeSink, WasmProviderFactory};
 use carina_plugin_sdk::provider_schema_to_json;
 use carina_provider_awscc::AwsccProviderFactory;
 use carina_provider_resolver::{ProviderLoadIdentity, ProviderTrustClass, VerifiedLoad};
@@ -41,7 +41,8 @@ async fn flow_log_integer_validator_dispatches_through_the_wasm_guest() {
     let identity = ProviderLoadIdentity::for_test("awscc", ProviderTrustClass::Untrusted);
     let load = VerifiedLoad::for_test(&bytes, identity);
     let cache = tempfile::tempdir().expect("create isolated compiled-WASM cache");
-    let factory = WasmProviderFactory::from_bytes_with_cache_dir(load, cache.path())
+    let mut notices = WasmLoadNoticeSink::new(|notice| eprintln!("{notice}"));
+    let factory = WasmProviderFactory::from_bytes_with_cache_dir(load, cache.path(), &mut notices)
         .await
         .expect("load AWSCC WASM component through the production host");
     let native = AwsccProviderFactory.schema_witness();
@@ -74,23 +75,10 @@ async fn flow_log_integer_validator_dispatches_through_the_wasm_guest() {
                 )),
             ),
         ]);
-        let classified = attributes
-            .iter()
-            .map(|(name, value)| {
-                (
-                    name.clone(),
-                    value
-                        .knowledge(
-                            &carina_core::resource::knowledge::KnowledgeContext::validation(),
-                        )
-                        .unwrap()
-                        .into_classification(),
-                )
-            })
-            .collect();
+        let values = attributes.into_iter().collect();
         carina_core::test_utils::admit_resource_attributes(
             flow_log,
-            &classified,
+            &values,
             &|_| false,
             &custom_types,
         )

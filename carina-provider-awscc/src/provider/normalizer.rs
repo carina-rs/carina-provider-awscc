@@ -3,6 +3,9 @@
 //! This module contains standalone functions used by `ProviderNormalizer` to normalize
 //! read state.
 
+use std::collections::BTreeMap;
+
+#[cfg(test)]
 use std::collections::HashMap;
 
 use carina_core::resource::{
@@ -30,7 +33,7 @@ where
             None => continue,
         };
 
-        let mut resolved_attrs = HashMap::new();
+        let mut resolved_attrs = BTreeMap::new();
         for (key, value) in &state.attributes {
             if let Some(attr_schema) = config.schema.as_schema().attributes().get(key.as_str())
                 && let RawShape::String {
@@ -113,8 +116,7 @@ mod tests {
                 let attributes = PersistedAttributes::from_typed_persisted_wire_values(
                     attributes
                         .into_iter()
-                        .map(|(key, value)| (key, value.to_snapshot()))
-                        .collect(),
+                        .map(|(key, value)| (key, value.to_snapshot())),
                 )
                 .expect("test saved attributes should encode as persisted values");
                 (id, attributes)
@@ -592,7 +594,7 @@ mod tests {
             identity,
             None,
         );
-        let mut attributes = HashMap::new();
+        let mut attributes = BTreeMap::new();
         for (k, v) in attrs {
             attributes.insert(k.to_string(), v.to_snapshot());
         }

@@ -3,7 +3,6 @@ use std::path::Path;
 use std::sync::Arc;
 
 use carina_core::binding_index::BindingIndex;
-use carina_core::config_loader::load_buffer_configuration;
 use carina_core::parser::{ProviderContext, parse_file};
 use carina_core::provider::{
     ProviderFactory, collect_schemas, provider_custom_types_from_factories,
@@ -11,7 +10,10 @@ use carina_core::provider::{
 use carina_core::schema::{
     ReferenceForms, SchemaRegistry, ValidatedConfigSchema, ValidatedProviderSchemaWitness,
 };
-use carina_core::validation::{validate_resource_ref_types, validate_resources};
+use carina_core::test_utils::{
+    legacy_validate_resources as validate_resources, load_canonical_buffer_configuration,
+};
+use carina_core::validation::validate_resource_ref_types;
 use carina_provider_awscc::schemas::generated::scheduler::schedule::scheduler_schedule_config;
 use carina_provider_awscc::schemas::generated::scheduler::schedule_group::scheduler_schedule_group_config;
 
@@ -24,10 +26,6 @@ impl ProviderFactory for SchedulerSchemaFactory {
 
     fn display_name(&self) -> &str {
         "AWS Cloud Control Scheduler schema test factory"
-    }
-
-    fn provider_config_attribute_types(&self) -> carina_core::schema::ValidatedConfigSchema {
-        carina_core::schema::ValidatedConfigSchema::default()
     }
 
     fn validate_config(
@@ -120,7 +118,7 @@ fn validate_scheduler(source: &str) -> Result<(), String> {
     )?;
 
     let bindings = BindingIndex::from_parsed(&parsed, &schemas, &context);
-    let configuration = load_buffer_configuration(&parsed, &schemas, &context);
+    let configuration = load_canonical_buffer_configuration(&parsed, &schemas, &context);
     validate_resource_ref_types(
         configuration.judged(),
         &HashSet::new(),

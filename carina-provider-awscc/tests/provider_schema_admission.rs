@@ -120,7 +120,9 @@ fn every_reference_identity_has_one_definition_across_resources_and_config() {
         }
     }
     for (name, ty) in AwsccProviderFactory
-        .provider_config_attribute_types()
+        .schema_witness()
+        .config()
+        .clone()
         .parts()
     {
         walk(
@@ -146,7 +148,7 @@ fn every_generated_schema_has_consistent_identity_declarations() {
     let count = resources.len();
     let admitted = ValidatedProviderSchemaWitness::new(
         resources,
-        AwsccProviderFactory.provider_config_attribute_types(),
+        AwsccProviderFactory.schema_witness().config().clone(),
         Default::default(),
         schemas::assignability_edges(),
     );
@@ -170,7 +172,7 @@ fn every_generated_schema_preserves_identity_and_member_layers_over_protocol() {
         .collect();
     ValidatedProviderSchemaWitness::new(
         resources,
-        AwsccProviderFactory.provider_config_attribute_types(),
+        AwsccProviderFactory.schema_witness().config().clone(),
         Default::default(),
         schemas::assignability_edges(),
     )
