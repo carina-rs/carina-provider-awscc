@@ -142,21 +142,11 @@ fn issued_create_attributes_to_proto(
                 .into_known()?;
             Ok((name.clone(), known))
         })
-        .collect::<Result<BTreeMap<_, _>, carina_core::resource::knowledge::KnowledgeError>>()
+        .collect::<Result<HashMap<_, _>, carina_core::resource::knowledge::KnowledgeError>>()
         .map_err(|error| {
             CoreProviderError::internal_caused_by("failed to encode create result", error)
         })?;
-    attributes
-        .iter()
-        .map(|(name, value)| {
-            protocol_convert::try_core_to_protocol_value(value)
-                .map(|value| (name.clone(), value))
-                .map_err(|error| protocol_convert::ProtocolConvertError::ValuePath {
-                    segment: protocol_convert::WirePathSegment::Key(name.clone().into()),
-                    error: Box::new(error),
-                })
-        })
-        .collect::<Result<_, _>>()
+    protocol_convert::try_core_to_protocol_value_map(&attributes)
         .map_err(|error| protocol_output_error("failed to encode create result", error))
 }
 
@@ -173,21 +163,11 @@ fn partial_create_attributes_to_proto(
                 .into_known()?;
             Ok((name.clone(), known))
         })
-        .collect::<Result<BTreeMap<_, _>, carina_core::resource::knowledge::KnowledgeError>>()
+        .collect::<Result<HashMap<_, _>, carina_core::resource::knowledge::KnowledgeError>>()
         .map_err(|error| {
             CoreProviderError::internal_caused_by("failed to encode partial create result", error)
         })?;
-    attributes
-        .iter()
-        .map(|(name, value)| {
-            protocol_convert::try_core_to_protocol_value(value)
-                .map(|value| (name.clone(), value))
-                .map_err(|error| protocol_convert::ProtocolConvertError::ValuePath {
-                    segment: protocol_convert::WirePathSegment::Key(name.clone().into()),
-                    error: Box::new(error),
-                })
-        })
-        .collect::<Result<_, _>>()
+    protocol_convert::try_core_to_protocol_value_map(&attributes)
         .map_err(|error| protocol_output_error("failed to encode partial create result", error))
 }
 

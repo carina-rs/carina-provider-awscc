@@ -510,7 +510,7 @@ mod tests {
     }
 
     #[test]
-    fn provider_config_attribute_types_declares_account_id_lists() {
+    fn provider_config_schema_declares_account_id_lists() {
         let factory = AwsccProviderFactory;
         let witness = factory.schema_witness();
         let types = witness.config();
@@ -529,7 +529,7 @@ mod tests {
     }
 
     #[test]
-    fn provider_config_attribute_types_declares_assume_role_struct() {
+    fn provider_config_schema_declares_assume_role_struct() {
         // The host validates the assume_role block's shape against this
         // Struct declaration before calling `initialize`. If the
         // declaration disappears or its required field changes, the
