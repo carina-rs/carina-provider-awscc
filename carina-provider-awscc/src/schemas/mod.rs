@@ -90,7 +90,6 @@ mod tags_tests;
 #[cfg(test)]
 mod wafv2_tests;
 
-use carina_core::provider::ProviderFactory;
 use carina_core::schema::{
     AssignabilityEdge, SchemaRegistry, ValidatedProviderSchemaWitness, ValidatedResourceSchema,
 };
@@ -114,7 +113,7 @@ pub fn assignability_edges() -> Vec<AssignabilityEdge> {
 pub fn provider_schema_witness() -> ValidatedProviderSchemaWitness {
     ValidatedProviderSchemaWitness::new(
         all_schemas(),
-        crate::AwsccProviderFactory.provider_config_attribute_types(),
+        crate::provider_config_schema(),
         Default::default(),
         assignability_edges(),
     )

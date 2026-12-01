@@ -9,7 +9,7 @@ use carina_core::resource::{AuthoredResource as Resource, AuthoredValue as Value
 use carina_core::schema::{
     ReferenceForms, SchemaRegistry, ValidatedConfigSchema, ValidatedProviderSchemaWitness,
 };
-use carina_core::validation::validate_resources;
+use carina_core::test_utils::legacy_validate_resources as validate_resources;
 use carina_provider_awscc::schemas::generated::wafv2::web_acl::wafv2_web_acl_config;
 use indexmap::IndexMap;
 
@@ -22,10 +22,6 @@ impl ProviderFactory for Wafv2SchemaFactory {
 
     fn display_name(&self) -> &str {
         "AWS Cloud Control WAFv2 schema test factory"
-    }
-
-    fn provider_config_attribute_types(&self) -> carina_core::schema::ValidatedConfigSchema {
-        carina_core::schema::ValidatedConfigSchema::default()
     }
 
     fn validate_config(

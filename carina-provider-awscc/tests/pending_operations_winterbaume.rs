@@ -331,35 +331,34 @@ async fn native_provider_drives_create_and_delete_to_completion() {
         let resource = repository_resource();
         let id = resource.id.clone();
         let request = common::create_request(resource).await;
-        let accepted = carina_core::executor::AcceptedRequest::from_create_request(&request);
-
-        let created = carina_core::executor::complete_create_for_writeback(
-            common::dispatch_create(&provider, &id, request)
-                .await
-                .expect("native create should drive pending steps")
-                .into_host_for_test(),
-            accepted,
-        )
-        .0;
+        let schemas = carina_provider_awscc::schemas::schema_registry();
+        let boundary = carina_core::test_utils::provider_text::boundary_with_components(
+            Box::new(provider),
+            Box::new(carina_provider_awscc::AwsccNormalizer),
+            &schemas,
+        );
+        let (create, _cancellation) = carina_core::executor::dispatch_create_for_writeback(
+            &boundary,
+            carina_core::replacement::create_permit_for_test(request),
+        );
+        let created = create
+            .await
+            .expect("native create should drive pending steps")
+            .state;
         assert_eq!(created.identifier.as_deref(), Some(REPOSITORY_NAME));
         assert_eq!(cloudcontrol.calls("CreateResource"), 1);
         assert_eq!(cloudcontrol.calls("GetResourceRequestStatus"), 1);
         assert_eq!(cloudcontrol.calls("GetResource"), 1);
 
         let stored_identifier = common::applied_identifier(cloudcontrol.stored_identifier().await);
-        let provider = carina_core::test_utils::provider_text::initialized(Box::new(provider));
         let permit = carina_core::executor::delete_permit_for_test(
             id,
             stored_identifier,
             Default::default(),
         );
-        carina_core::executor::dispatch_delete(
-            provider.provider(),
-            permit,
-            &carina_provider_awscc::schemas::schema_registry(),
-        )
-        .await
-        .expect("native delete should drive pending steps");
+        carina_core::executor::dispatch_delete(&boundary, permit, &schemas)
+            .await
+            .expect("native delete should drive pending steps");
         assert_eq!(cloudcontrol.calls("DeleteResource"), 1);
         assert_eq!(cloudcontrol.calls("GetResourceRequestStatus"), 2);
     })

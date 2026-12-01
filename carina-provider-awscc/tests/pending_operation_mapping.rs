@@ -7,7 +7,7 @@ use carina_core::test_utils::provider_text::BindProviderText as _;
 use carina_core::test_utils::provider_text::NativeWireFixture as _;
 mod common;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -433,11 +433,11 @@ enum TestCreateStep {
     },
     Succeeded {
         identifier: AppliedIdentifier,
-        attributes: HashMap<String, Value>,
+        attributes: BTreeMap<String, Value>,
     },
     Partial {
         identifier: AppliedIdentifier,
-        attributes: HashMap<String, Value>,
+        attributes: BTreeMap<String, Value>,
         reason: String,
         retryability: Retryability,
         missing_attributes: Vec<String>,
@@ -553,7 +553,7 @@ impl CcIssuedCreate for TestIssuedCreate {
     fn succeeded(
         self,
         identifier: AppliedIdentifier,
-        attributes: HashMap<String, Value>,
+        attributes: BTreeMap<String, Value>,
     ) -> Result<Self::Step, Self::Verdict> {
         Ok(TestCreateStep::Succeeded {
             identifier,
@@ -564,7 +564,7 @@ impl CcIssuedCreate for TestIssuedCreate {
     fn partial(
         self,
         identifier: AppliedIdentifier,
-        attributes: HashMap<String, Value>,
+        attributes: BTreeMap<String, Value>,
         reason: ProviderError,
         missing_attributes: carina_provider_awscc::provider::read_back::NonEmptyAttributeNames,
     ) -> Result<Self::Step, Self::Verdict> {
@@ -675,7 +675,7 @@ impl CcResumedCreate for TestIssuedCreate {
     fn partial(
         self,
         identifier: AppliedIdentifier,
-        attributes: HashMap<String, Value>,
+        attributes: BTreeMap<String, Value>,
         reason: ProviderError,
         missing_attributes: carina_provider_awscc::provider::read_back::NonEmptyAttributeNames,
     ) -> Result<Self::Step, Self::Verdict> {
@@ -937,13 +937,12 @@ async fn resume_request_for_token(
 ) -> ResumeCreateRequest {
     let pending = pending_create_for_token(&resource, token);
     let failure = pending.preserve(ProviderError::internal("construct test in-flight create"));
-    let CreateFailureKind::InFlight { pending, error } = failure.into_kind() else {
+    let carina_core::provider::HostCreateFailureKind::InFlight { pending, error } =
+        failure.into_host_for_test().into_kind()
+    else {
         panic!("preserving a pending create must produce an in-flight create");
     };
-    assert_eq!(
-        error.clone().into_host_for_test().to_string(),
-        "construct test in-flight create"
-    );
+    assert_eq!(error.to_string(), "construct test in-flight create");
     ResumeCreateRequest::for_test(pending, common::create_request(resource).await)
         .expect("test resume request must preserve its resource route")
 }
@@ -1368,7 +1367,14 @@ async fn read_back_final_attempt_returns_partial_with_exact_missing_attributes()
                     };
                     assert_eq!(actual, identifier);
                     if resource.id.resource_type.as_str() == "ec2.Vpc" {
-                        assert_eq!(attributes, resource.resolved_attributes());
+                        assert_eq!(
+                            attributes,
+                            resource
+                                .attributes
+                                .clone()
+                                .into_iter()
+                                .collect::<BTreeMap<_, _>>()
+                        );
                     } else {
                         assert!(!attributes.contains_key("arn"));
                     }
@@ -2065,7 +2071,9 @@ async fn invalid_resume_tags_are_rejected_before_dispatch() {
         panic!("invalid tags must fail schema validation: {error:?}");
     };
     assert_eq!(rejected.as_ref(), &resource.id);
-    let [carina_core::schema::TypeError::MapValueError { key, inner }] = errors.errors() else {
+    let type_errors: Vec<_> = errors.errors().collect();
+    let [carina_core::schema::TypeError::MapValueError { key, inner }] = type_errors.as_slice()
+    else {
         panic!("expected one invalid tag value: {errors}");
     };
     assert_eq!(key, "env");
@@ -5682,7 +5690,14 @@ async fn final_partial_retains_create_request_attributes_after_poll() {
     else {
         panic!("final partial")
     };
-    assert_eq!(attributes, resource.resolved_attributes());
+    assert_eq!(
+        attributes,
+        resource
+            .attributes
+            .clone()
+            .into_iter()
+            .collect::<BTreeMap<_, _>>()
+    );
     let mut expected = carina_provider_awscc::schemas::generated::get_config_by_type("ec2.Vpc")
         .unwrap()
         .schema
@@ -5743,7 +5758,7 @@ async fn final_partial_retains_post_update_attributes_after_poll() {
     };
     assert_eq!(
         state.attributes(),
-        &HashMap::from([("enable_dns_support".into(), bool_(true).to_snapshot())])
+        &BTreeMap::from([("enable_dns_support".into(), bool_(true).to_snapshot())])
     );
     assert!(
         diagnostic

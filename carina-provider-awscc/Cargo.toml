@@ -21,7 +21,7 @@ path = "src/bin/codegen.rs"
 [features]
 default = ["native"]
 native = []
-test-utils = []
+test-utils = ["carina-core/test-utils", "carina-aws-types/test-utils"]
 
 [dependencies]
 carina-core = { workspace = true }
@@ -61,7 +61,7 @@ aws-smithy-runtime = { version = "1", features = ["client"] }
 aws-smithy-runtime-api = { version = "1", features = ["test-util"] }
 fancy-regex = "=0.16.2"
 carina-aws-types = { workspace = true, features = ["test-utils"] }
-carina-core = { workspace = true, features = ["test-utils"] }
+carina-core = { workspace = true, features = ["test-utils", "provider-host"] }
 carina-plugin-host = { workspace = true }
 carina-plugin-sdk = { workspace = true, features = ["test-utils"] }
 carina-provider-resolver = { workspace = true, features = ["test-utils"] }

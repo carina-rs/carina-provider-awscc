@@ -162,7 +162,7 @@ mod tests {
 
         let mock = winterbaume_core::MockAws::builder().build();
         let session =
-            carina_core::provider::ProviderPlan::state_only().session("awscc", None, None);
+            carina_core::provider::ProviderPlan::state_only().test_session("awscc", None, None);
         let expected = mock
             .credentials_provider()
             .provide_credentials()

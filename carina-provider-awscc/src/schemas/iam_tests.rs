@@ -1,9 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::Arc;
 
 use carina_core::binding_index::{LivePreApplyInputs, ResolvedBindings};
-use carina_core::config_loader::load_buffer_configuration;
 use carina_core::data_source_value::DataSourceValues;
 use carina_core::parser::{
     LoadedProviderContext, ProviderContext, RelativeBindingName, parse_file,
@@ -15,6 +14,7 @@ use carina_core::schema::{
     RawShape, SchemaKind, StringIdentityParts, StringMemberParts, TypeAssignability,
     ValidatedResourceSchema, builtin_type_registry,
 };
+use carina_core::test_utils::load_canonical_buffer_configuration;
 use carina_core::validation::{
     deferred_types::with_session_for_test, typecheck::check_type_expr_value,
 };
@@ -589,7 +589,7 @@ fn deferred_interpolated_role_names_validate_constraints_after_resolution() {
             &context,
         )
         .unwrap();
-        let configuration = load_buffer_configuration(&parsed, &schemas, &context);
+        let configuration = load_canonical_buffer_configuration(&parsed, &schemas, &context);
         let report = configuration.judged().report();
         // Derive the exact destination declaration from the registered IAM field.
         let expected = report
@@ -600,7 +600,9 @@ fn deferred_interpolated_role_names_validate_constraints_after_resolution() {
         assert_eq!(expected.to_string(), NAME_IDENTITIES[0]);
         let expression = report
             .binding(&RelativeBindingName::new("interpolated"))
-            .unwrap();
+            .unwrap()
+            .ordinary()
+            .expect("interpolation fixture has no staged conversion");
         let authored = parsed.variables["interpolated"]
             .clone()
             .resolve_root_for_test()
@@ -642,7 +644,7 @@ fn deferred_interpolated_role_names_validate_constraints_after_resolution() {
                 compositions: &[],
                 managed_current: &HashMap::new(),
                 data_source_values: &DataSourceValues::empty(),
-                remote_bindings: &HashMap::new(),
+                remote_bindings: &BTreeMap::new(),
                 wait_aliases: &[],
             });
             let resolved = with_session_for_test(&context, |session| {

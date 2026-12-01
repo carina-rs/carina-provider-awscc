@@ -118,7 +118,7 @@ async fn read_vpc_endpoint(
 }
 
 fn first_policy_statement(
-    attributes: &std::collections::HashMap<String, SnapshotValue>,
+    attributes: &std::collections::BTreeMap<String, SnapshotValue>,
 ) -> &indexmap::IndexMap<String, SnapshotValue> {
     let Some(Value::Concrete(ConcreteValue::Map(policy_document))) =
         attributes.get("policy_document")

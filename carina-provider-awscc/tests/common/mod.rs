@@ -4,70 +4,11 @@ use carina_core::executor::{
 };
 use carina_core::provider::{
     AppliedIdentifier, AppliedState, CreateFailure, CreateOutcome, CreateRequest,
-    InitializeOutcomeMint, ProviderFactory, ProviderInitialization, ProviderReadyResource,
-    ReadOutcome,
+    ProviderReadyResource, ReadOutcome,
 };
 use carina_core::resource::{ResolvedResource, Resource, ResourceId};
-use carina_core::schema::{
-    AttributeType, SchemaRegistry, StringIdentityParts, ValidatedConfigSchema,
-    ValidatedProviderSchemaWitness,
-};
+use carina_core::schema::{AttributeType, SchemaRegistry, StringIdentityParts};
 use carina_provider_awscc::AwsccNormalizer;
-
-/// The schema under test comes from `SchemaRegistry`; this fixture only
-/// supplies the owning factory required for validator dispatch.
-struct OwnerOnlyAwsccFactory;
-
-impl ProviderFactory for OwnerOnlyAwsccFactory {
-    fn name(&self) -> &str {
-        "awscc"
-    }
-
-    fn display_name(&self) -> &str {
-        "AWS Cloud Control schema-only test factory"
-    }
-
-    fn provider_config_attribute_types(&self) -> carina_core::schema::ValidatedConfigSchema {
-        carina_core::schema::ValidatedConfigSchema::default()
-    }
-
-    fn validate_config(
-        &self,
-        _attributes: &carina_core::provider::CanonicalProviderConfigAttributes,
-        _inputs: &carina_core::provider::ProviderValidationInputs,
-    ) -> carina_core::provider::ProviderResult<()> {
-        Ok(())
-    }
-
-    fn create_provider(
-        &self,
-        _session: &carina_core::provider::ProviderSession,
-        _initialize_outcome: InitializeOutcomeMint,
-    ) -> carina_core::provider::BoxFuture<
-        '_,
-        carina_core::provider::ProviderResult<ProviderInitialization>,
-    > {
-        Box::pin(async {
-            Err(carina_core::provider::ProviderError::internal(
-                "schema-only test factory cannot create providers",
-            ))
-        })
-    }
-
-    fn schemas(&self) -> Vec<carina_core::schema::ValidatedResourceSchema> {
-        Vec::new()
-    }
-
-    fn schema_witness(&self) -> ValidatedProviderSchemaWitness {
-        ValidatedProviderSchemaWitness::new(
-            Vec::new(),
-            ValidatedConfigSchema::default(),
-            Default::default(),
-            carina_provider_awscc::schemas::assignability_edges(),
-        )
-        .expect("empty schema-only provider witness must be valid")
-    }
-}
 
 /// Dispatch a create while retaining core's cancellation receiver until the
 /// provider future settles, as required by the protocol-v13 create boundary.
@@ -109,17 +50,15 @@ async fn with_preparation<T>(
             let gate = ModuleConstraintGate::from_live_compositions(&[]);
             let mut schemas = SchemaRegistry::new();
             schemas.insert("awscc", schema_for_test(resource_type));
-            let factories: Vec<Box<dyn ProviderFactory>> = vec![Box::new(OwnerOnlyAwsccFactory)];
             let normalizer = carina_core::test_utils::provider_text::normalizer(
                 "awscc",
                 Box::new(AwsccNormalizer),
             );
-            let preparation = ProviderPreparationContext::new(
+            let preparation = ProviderPreparationContext::for_test(
                 &bindings,
                 &gate,
                 &[],
                 &normalizer,
-                &factories,
                 &schemas,
                 type_checks,
             );

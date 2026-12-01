@@ -1,5 +1,5 @@
 use carina_core::executor::prepare_provider_ready_resource;
-use carina_core::parser::ProviderConfig;
+use carina_core::parser::{ConfigurationAttributes, ProviderConfig};
 use carina_core::resource::{ConcreteValue, Resource, Value};
 use carina_core::schema::{RawShape, StringIdentityParts, TypeError};
 use indexmap::IndexMap;
@@ -347,7 +347,7 @@ fn unconstrained_tags_keep_plain_strings_and_no_entry_count_limit_is_added() {
 }
 
 #[tokio::test]
-async fn default_tags_merge_into_typed_maps_but_core_does_not_revalidate_new_entries() {
+async fn default_tags_merge_into_typed_maps_and_core_revalidates_new_entries() {
     for (resource_type, key, value, valid) in [
         ("ecr.Repository", "team".to_string(), "v".repeat(256), false),
         (
@@ -362,28 +362,32 @@ async fn default_tags_merge_into_typed_maps_but_core_does_not_revalidate_new_ent
     ] {
         let config = ProviderConfig {
             name: "awscc".into(),
-            attributes: IndexMap::new(),
-            default_tags: IndexMap::from([(key.clone(), string(&value))]),
+            attributes: ConfigurationAttributes::new(),
+            default_tags: IndexMap::from([(key.clone(), string(&value))]).into(),
             source: None,
             version: None,
             revision: None,
-            unresolved_attributes: IndexMap::new(),
+            unresolved_attributes: ConfigurationAttributes::new(),
             binding: None,
         };
         with_preparation_and_configs(resource_type, &[config], async |preparation| {
             let resource = Resource::with_provider("awscc", resource_type, "default_tags", None);
-            // Known core gap: https://github.com/carina-rs/carina/issues/4279.
-            // Validation runs before normalization merges default_tags. The first
-            // assertion below is expected to flip for invalid entries once #4279
-            // lands: this is a tripwire for the gap, not desired behavior.
-            let ready = prepare_provider_ready_resource(resource.clone(), preparation)
-                .await
-                .unwrap_or_else(|error| panic!("{resource_type}: {error}"));
+            // Merged default tags must satisfy the same Tag schema as authored tags.
+            let result = prepare_provider_ready_resource(resource.clone(), preparation).await;
             let expected = Value::Concrete(ConcreteValue::Map(IndexMap::from([(
                 key.clone(),
                 string(&value),
             )])));
-            assert_eq!(ready.as_resource().attributes.get("tags"), Some(&expected));
+            if valid {
+                let ready = result.unwrap_or_else(|error| panic!("{resource_type}: {error}"));
+                assert_eq!(ready.as_resource().attributes.get("tags"), Some(&expected));
+            } else {
+                let error = result
+                    .expect_err("merged default tags must satisfy the Tag schema")
+                    .to_string();
+                assert!(error.contains("tags"), "{resource_type}: {error}");
+                assert!(error.contains(&key), "{resource_type}: {error}");
+            }
 
             // Entries already present at that gate use the same Tag type,
             // regardless of whether they were authored or merged earlier.

@@ -16,8 +16,11 @@ use carina_core::schema::{
     AssignmentSink, Compiled, CompiledAttributeType, EffectiveType, SchemaKind, SchemaRegistry,
     ShapeWalkBudget, ValidatedResourceSchema, resolve_file_block_names_with_schemas,
 };
+use carina_core::test_utils::{
+    legacy_validate_resources as validate_resources, load_canonical_buffer_configuration,
+};
 use carina_core::validation::{
-    ValidationTypeContext, check_bare_binding_uses, validate_resource_ref_types, validate_resources,
+    ValidationTypeContext, check_bare_binding_uses, validate_resource_ref_types,
 };
 
 pub(crate) struct AssignmentContext {
@@ -125,7 +128,7 @@ pub(crate) fn try_validate_fixtures(cases: &[(&str, &str)]) -> Result<(), String
                     .join("\n")
             )
         })?;
-        carina_core::identifier::resolve_attr_prefixes(&mut parsed.resources, &schemas)
+        carina_core::identifier::resolve_attr_prefixes(&mut parsed, &schemas)
             .map_err(|error| format!("{path}: {error}"))?;
         validate_resources(
             &parsed,
@@ -136,7 +139,7 @@ pub(crate) fn try_validate_fixtures(cases: &[(&str, &str)]) -> Result<(), String
         )
         .map_err(|error| format!("{path}: {error}"))?;
         let bindings = BindingIndex::from_parsed(&parsed, &schemas, context);
-        let configuration = load_buffer_configuration(&parsed, &schemas, context);
+        let configuration = load_canonical_buffer_configuration(&parsed, &schemas, context);
         validate_resource_ref_types(
             configuration.judged(),
             &HashSet::new(),
@@ -172,18 +175,15 @@ pub(crate) async fn with_preparation_and_configs<T>(
             let config = crate::schemas::generated::get_config_by_type(resource_type)
                 .unwrap_or_else(|| panic!("missing test schema for {resource_type}"));
             schemas.insert("awscc", config.schema.clone());
-            let factories: Vec<Box<dyn ProviderFactory>> =
-                vec![Box::new(crate::OwnerOnlyAwsccFactory)];
             let normalizer = carina_core::test_utils::provider_text::normalizer(
                 "awscc",
                 Box::new(crate::AwsccNormalizer),
             );
-            let preparation = ProviderPreparationContext::new(
+            let preparation = ProviderPreparationContext::for_test(
                 &bindings,
                 &gate,
                 configs,
                 &normalizer,
-                &factories,
                 &schemas,
                 type_checks,
             );
@@ -195,6 +195,7 @@ pub(crate) async fn with_preparation_and_configs<T>(
 
 /// A real session-owned channel for offline conversion and retry fixtures.
 pub(crate) fn diagnostics() -> carina_plugin_sdk::ProviderDiagnostics {
-    let session = carina_core::provider::ProviderPlan::state_only().session("awscc", None, None);
+    let session =
+        carina_core::provider::ProviderPlan::state_only().test_session("awscc", None, None);
     carina_plugin_sdk::ProviderDiagnostics::from_session(&session)
 }

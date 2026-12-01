@@ -1,6 +1,6 @@
 //! Identifier-only post-mutation continuations and schema-declared read requirements.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use carina_aws_types::Transience;
 use carina_core::provider::{AppliedIdentifier, Observation, ProviderError, ProviderResult};
@@ -17,7 +17,7 @@ use crate::schemas::config::{AwsccSchemaConfig, ReadBackAttribute};
 pub struct ReadFailure {
     pub(crate) transience: Transience,
     error: ProviderError,
-    pub(crate) attributes: Option<HashMap<String, Value>>,
+    pub(crate) attributes: Option<BTreeMap<String, Value>>,
 }
 
 impl ReadFailure {
@@ -29,7 +29,7 @@ impl ReadFailure {
         }
     }
 
-    pub(crate) fn with_attributes(mut self, attributes: HashMap<String, Value>) -> Self {
+    pub(crate) fn with_attributes(mut self, attributes: BTreeMap<String, Value>) -> Self {
         self.attributes = Some(attributes);
         self
     }
@@ -41,7 +41,7 @@ impl ReadFailure {
         }
     }
 
-    pub(crate) fn into_parts(self) -> (ProviderError, Transience, Option<HashMap<String, Value>>) {
+    pub(crate) fn into_parts(self) -> (ProviderError, Transience, Option<BTreeMap<String, Value>>) {
         (self.error, self.transience, self.attributes)
     }
 }
@@ -66,7 +66,7 @@ impl ReadBackRequirements {
         Self(config.await_on_read_back.to_vec())
     }
 
-    pub(crate) fn missing<A>(&self, attributes: &HashMap<String, A>) -> Vec<String> {
+    pub(crate) fn missing<A>(&self, attributes: &BTreeMap<String, A>) -> Vec<String> {
         self.0
             .iter()
             .filter(|attribute| !attributes.contains_key(attribute.name()))
@@ -255,11 +255,11 @@ pub(crate) fn failed_read(error: ProviderError) -> (Observation, ProviderError) 
 pub(super) enum ReadBackCompletion<A = Value> {
     Success {
         identifier: AppliedIdentifier,
-        attributes: HashMap<String, A>,
+        attributes: BTreeMap<String, A>,
     },
     Partial {
         identifier: AppliedIdentifier,
-        attributes: HashMap<String, A>,
+        attributes: BTreeMap<String, A>,
         reason: ProviderError,
         missing_attributes: NonEmptyAttributeNames,
     },

@@ -45,7 +45,7 @@ fn step6_root_and_nested_groups_survive_protocol_json() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn step6_cached_field_groups_survive_loaded_wasm() {
     use carina_core::provider::ProviderFactory;
-    use carina_plugin_host::WasmProviderFactory;
+    use carina_plugin_host::{WasmLoadNoticeSink, WasmProviderFactory};
     use carina_provider_resolver::{ProviderLoadIdentity, ProviderTrustClass, VerifiedLoad};
 
     // Cargo layouts vary, so custom artifact paths must be explicit.
@@ -66,7 +66,8 @@ async fn step6_cached_field_groups_survive_loaded_wasm() {
         ProviderLoadIdentity::for_test("awscc", ProviderTrustClass::Untrusted),
     );
     let cache = tempfile::tempdir().unwrap();
-    let factory = WasmProviderFactory::from_bytes_with_cache_dir(load, cache.path())
+    let mut notices = WasmLoadNoticeSink::new(|notice| eprintln!("{notice}"));
+    let factory = WasmProviderFactory::from_bytes_with_cache_dir(load, cache.path(), &mut notices)
         .await
         .unwrap();
     let witness = factory.schema_witness();

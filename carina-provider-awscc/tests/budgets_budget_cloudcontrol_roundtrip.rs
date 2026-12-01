@@ -15,7 +15,7 @@ mod common;
 use std::sync::Arc;
 
 use carina_core::differ::{Diff, diff};
-use carina_core::parser::ProviderConfig;
+use carina_core::parser::{ConfigurationAttributes, ProviderConfig};
 use carina_core::provider::{
     CreateOutcomeKind, Provider, RawSavedAttrs, ReadRequest, merge_default_tags,
 };
@@ -334,15 +334,16 @@ async fn issue_521_budget_default_tags_round_trip_without_a_diff() {
     let registry = carina_provider_awscc::schemas::schema_registry();
     let config = ProviderConfig {
         name: "awscc".into(),
-        attributes: IndexMap::new(),
+        attributes: ConfigurationAttributes::new(),
         default_tags: IndexMap::from([
             ("team".to_string(), string("carina")),
             ("env".to_string(), string("default")),
-        ]),
+        ])
+        .into(),
         source: None,
         version: None,
         revision: None,
-        unresolved_attributes: IndexMap::new(),
+        unresolved_attributes: ConfigurationAttributes::new(),
         binding: None,
     };
     // Exercise both default-only tags and resource-level precedence.

@@ -149,7 +149,10 @@ fn other_region_fields_and_provider_configuration_keep_the_awscc_region_domain()
             "{path}"
         );
     }
-    let config = crate::AwsccProviderFactory.provider_config_attribute_types();
+    let config = crate::AwsccProviderFactory
+        .schema_witness()
+        .config()
+        .clone();
     let region = config.rootless_type("region").unwrap();
     assert_eq!(
         config

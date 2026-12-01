@@ -661,7 +661,8 @@ mod tests {
             &from,
             config.schema.as_schema(),
         )
-        .expect("CloudFront Function patch must not ignore a write-only value");
+        .expect("CloudFront Function patch must not ignore a write-only value")
+        .to_patch();
 
         assert!(matches!(
             patch.ops.as_slice(),
