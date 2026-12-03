@@ -797,7 +797,7 @@ pub fn s3_bucket_config() -> AwsccSchemaConfig {
     AwsccSchemaConfig {
         aws_type_name: "AWS::S3::Bucket",
         resource_type_name: "s3.Bucket",
-        primary_identifier: &[crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "BucketName", dsl_name: "bucket_name" }],
+        primary_identifier: &[crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "BucketName", dsl_name: "bucket_name", origin: crate::schemas::config::IdentifierOrigin::Request }],
         exclusive_groups: &[],
         tags: Some(TagsProperty { provider_name: "Tags", wire: TagsWire::KeyValueList }),
         await_on_read_back: vec![],

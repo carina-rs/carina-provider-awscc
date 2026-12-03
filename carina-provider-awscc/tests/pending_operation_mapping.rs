@@ -6,6 +6,8 @@ use carina_core::provider::Provider as _;
 use carina_core::test_utils::provider_text::BindProviderText as _;
 use carina_core::test_utils::provider_text::NativeWireFixture as _;
 mod common;
+#[path = "pending_operation_mapping/failed_create_ownership.rs"]
+mod failed_create_ownership;
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::future::Future;
@@ -579,12 +581,12 @@ impl CcIssuedCreate for TestIssuedCreate {
 
     fn identifier_reported(
         self,
-        identifier: AppliedIdentifier,
+        identifier: carina_provider_awscc::provider::RecordableCreateIdentifier,
         observation: Observation,
         error: ProviderError,
     ) -> Self::Verdict {
         TestCreateVerdict::IdentifierReported {
-            identifier,
+            identifier: identifier.into_applied(),
             observation: Box::new(observation),
             error: Box::new(error),
         }
@@ -690,12 +692,12 @@ impl CcResumedCreate for TestIssuedCreate {
 
     fn identifier_reported(
         self,
-        identifier: AppliedIdentifier,
+        identifier: carina_provider_awscc::provider::RecordableCreateIdentifier,
         observation: Observation,
         error: ProviderError,
     ) -> Self::Verdict {
         TestCreateVerdict::IdentifierReported {
-            identifier,
+            identifier: identifier.into_applied(),
             observation: Box::new(observation),
             error: Box::new(error),
         }
@@ -1253,6 +1255,7 @@ async fn create_read_back_declared_synthesized_attribute_then_complete() {
         (
             "GetResource",
             vec![
+                not_found(),
                 get_resource_reply("AWS::IAM::Role", role, json!({})),
                 get_resource_reply("AWS::IAM::Role", role, json!({"RoleName":role, "Arn":arn})),
             ],
@@ -1284,7 +1287,7 @@ async fn create_read_back_declared_synthesized_attribute_then_complete() {
     assert_eq!(attributes.get("arn"), Some(&string(arn)));
     assert_eq!(service.calls("CreateResource"), 1);
     assert_eq!(service.calls("GetResourceRequestStatus"), 1);
-    assert_eq!(service.calls("GetResource"), 2);
+    assert_eq!(service.calls("GetResource"), 3);
 }
 
 #[tokio::test]
@@ -3566,15 +3569,9 @@ async fn failed_status_retry_follows_message_not_handler_error_code() {
     let failure = poll_test_create(&provider, resource.as_resource(), token.clone())
         .await
         .expect_err("a retryable-looking code must not override a permanent message");
-    let TestCreateVerdict::InFlight {
-        token: preserved,
-        identifier: None,
-        error,
-    } = failure
-    else {
-        panic!("an identifier-less accepted create must remain tracked");
+    let TestCreateVerdict::NotCreated(error) = failure else {
+        panic!("terminal create without an identifier must leave no resource");
     };
-    assert_eq!(preserved, token);
     assert_eq!(
         error
             .clone()
@@ -3664,7 +3661,7 @@ async fn retryable_failed_create_with_identifier_is_identifier_reported_without_
 }
 
 #[tokio::test]
-async fn cancel_complete_without_identifier_remains_in_flight_without_reissue() {
+async fn cancel_complete_without_identifier_is_not_created_without_reissue() {
     let (provider, service) = provider_with_script([
         (
             "CreateResource",
@@ -3684,19 +3681,12 @@ async fn cancel_complete_without_identifier_remains_in_flight_without_reissue() 
             .expect("issue create"),
     );
 
-    let expected = token.clone();
     let failure = poll_test_create(&provider, resource.as_resource(), token)
         .await
         .expect_err("a deliberately canceled create must not be re-issued");
-    let TestCreateVerdict::InFlight {
-        token: preserved,
-        identifier: None,
-        error,
-    } = failure
-    else {
-        panic!("identifier-less CANCEL_COMPLETE must remain tracked");
+    let TestCreateVerdict::NotCreated(error) = failure else {
+        panic!("terminal CANCEL_COMPLETE without an identifier must leave no resource");
     };
-    assert_eq!(preserved, expected);
     assert!(
         error
             .clone()
@@ -4187,7 +4177,7 @@ async fn retryable_failed_delete_with_identifier_errors_without_reissue() {
 }
 
 #[tokio::test]
-async fn non_retryable_failed_status_preserves_in_flight_and_identifier_reported_outcomes() {
+async fn non_retryable_failed_status_clears_unknown_and_retains_witnessed_identifier() {
     let (provider, _) = provider_with_script([
         (
             "CreateResource",
@@ -4210,19 +4200,12 @@ async fn non_retryable_failed_status_preserves_in_flight_and_identifier_reported
             .await
             .expect("issue create"),
     );
-    let expected = token.clone();
     let error = poll_test_create(&provider, resource.as_resource(), token)
         .await
         .expect_err("failed create without identifier must error");
-    let TestCreateVerdict::InFlight {
-        token: preserved,
-        identifier: None,
-        error,
-    } = error
-    else {
-        panic!("failure without identifier must remain tracked");
+    let TestCreateVerdict::NotCreated(error) = error else {
+        panic!("terminal failure without identifier must leave no resource");
     };
-    assert_eq!(preserved, expected);
     assert_eq!(error.variant_name(), "api_error");
     assert!(
         error
@@ -4334,15 +4317,9 @@ async fn status_retry_exhaustion_preserves_the_last_operation_failure() {
         .await
         .expect_err("final retryable status should return its real failure");
 
-    let TestCreateVerdict::InFlight {
-        token: preserved,
-        identifier: None,
-        error,
-    } = error
-    else {
-        panic!("exhausted status retry without an identifier must remain tracked");
+    let TestCreateVerdict::NotCreated(error) = error else {
+        panic!("terminal create without an identifier must leave no resource");
     };
-    assert_eq!(preserved, token);
     assert_eq!(
         error
             .clone()
@@ -5302,9 +5279,9 @@ async fn typed_retryability_create_dependency_is_unclassified() {
             in_flight_create_token(None),
         )
         .await
-        .expect_err("failed create must remain tracked");
-        let TestCreateVerdict::InFlight { error, .. } = failure else {
-            panic!("expected tracked create failure, got {failure:?}");
+        .expect_err("failed create must return no resource");
+        let TestCreateVerdict::NotCreated(error) = failure else {
+            panic!("expected no-resource create failure, got {failure:?}");
         };
         let error = error.into_host_for_test();
         assert_eq!(error.retryability(), Retryability::Unclassified);

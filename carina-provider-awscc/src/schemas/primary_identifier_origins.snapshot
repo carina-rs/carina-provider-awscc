@@ -1,0 +1,55 @@
+AWS::Budgets::Budget | Id:id=RequestDerived
+AWS::CloudFront::Distribution | Id:id=ServiceIssued
+AWS::CloudFront::Function | FunctionARN:function_arn=RequestDerived
+AWS::CloudFront::OriginAccessControl | Id:id=ServiceIssued
+AWS::CloudFront::ResponseHeadersPolicy | Id:id=ServiceIssued
+AWS::CloudWatch::Alarm | AlarmName:alarm_name=Request
+AWS::DynamoDB::Table | TableName:table_name=Request
+AWS::EC2::EIP | PublicIp:public_ip=ServiceIssued, AllocationId:allocation_id=ServiceIssued
+AWS::EC2::EgressOnlyInternetGateway | Id:id=ServiceIssued
+AWS::EC2::FlowLog | Id:id=ServiceIssued
+AWS::EC2::IPAM | IpamId:ipam_id=ServiceIssued
+AWS::EC2::IPAMPool | IpamPoolId:ipam_pool_id=ServiceIssued
+AWS::EC2::InternetGateway | InternetGatewayId:internet_gateway_id=ServiceIssued
+AWS::EC2::NatGateway | NatGatewayId:nat_gateway_id=ServiceIssued
+AWS::EC2::Route | RouteTableId:route_table_id=Request, CidrBlock:cidr_block=RequestDerived
+AWS::EC2::RouteTable | RouteTableId:route_table_id=ServiceIssued
+AWS::EC2::SecurityGroup | Id:id=RequestDerived
+AWS::EC2::SecurityGroupEgress | Id:id=RequestDerived
+AWS::EC2::SecurityGroupIngress | Id:id=RequestDerived
+AWS::EC2::Subnet | SubnetId:subnet_id=ServiceIssued
+AWS::EC2::SubnetRouteTableAssociation | Id:id=ServiceIssued
+AWS::EC2::TransitGateway | Id:id=ServiceIssued
+AWS::EC2::TransitGatewayAttachment | Id:id=ServiceIssued
+AWS::EC2::VPC | VpcId:vpc_id=ServiceIssued
+AWS::EC2::VPCEndpoint | Id:id=ServiceIssued
+AWS::EC2::VPCGatewayAttachment | AttachmentType:attachment_type=RequestDerived, VpcId:vpc_id=Request
+AWS::EC2::VPCPeeringConnection | Id:id=ServiceIssued
+AWS::EC2::VPNGateway | VPNGatewayId:vpn_gateway_id=ServiceIssued
+AWS::ECR::Repository | RepositoryName:repository_name=Request
+AWS::ECS::Cluster | ClusterName:cluster_name=Request
+AWS::ElasticLoadBalancingV2::Listener | ListenerArn:listener_arn=ServiceIssued
+AWS::ElasticLoadBalancingV2::LoadBalancer | LoadBalancerArn:load_balancer_arn=ServiceIssued
+AWS::ElasticLoadBalancingV2::TargetGroup | TargetGroupArn:target_group_arn=ServiceIssued
+AWS::IAM::OIDCProvider | Arn:arn=RequestDerived
+AWS::IAM::Role | RoleName:role_name=Request
+AWS::IAM::RolePolicy | PolicyName:policy_name=Request, RoleName:role_name=Request
+AWS::IdentityStore::Group | GroupId:group_id=ServiceIssued, IdentityStoreId:identity_store_id=Request
+AWS::IdentityStore::GroupMembership | MembershipId:membership_id=ServiceIssued, IdentityStoreId:identity_store_id=Request
+AWS::KMS::Key | KeyId:key_id=ServiceIssued
+AWS::Logs::LogGroup | LogGroupName:log_group_name=Request
+AWS::Organizations::Account | AccountId:account_id=ServiceIssued
+AWS::Organizations::Organization | Id:id=RequestDerived
+AWS::Route53::HostedZone | Id:id=ServiceIssued
+AWS::S3::Bucket | BucketName:bucket_name=Request
+AWS::S3::BucketPolicy | Bucket:bucket=Request
+AWS::SNS::Subscription | Arn:arn=ServiceIssued
+AWS::SNS::Topic | TopicArn:topic_arn=RequestDerived
+AWS::SSM::Parameter | Name:name=Request
+AWS::SSO::Assignment | InstanceArn:instance_arn=Request, TargetId:target_id=Request, TargetType:target_type=Request, PermissionSetArn:permission_set_arn=Request, PrincipalType:principal_type=Request, PrincipalId:principal_id=Request
+AWS::SSO::Instance | InstanceArn:instance_arn=RequestDerived
+AWS::SSO::PermissionSet | InstanceArn:instance_arn=Request, PermissionSetArn:permission_set_arn=ServiceIssued
+AWS::Scheduler::Schedule | Name:name=Request
+AWS::Scheduler::ScheduleGroup | Name:name=Request
+AWS::WAFv2::WebACL | Name:name=Request, Id:id=ServiceIssued, Scope:scope=Request
+AWS::WAFv2::WebACLAssociation | ResourceArn:resource_arn=Request, WebACLArn:web_acl_arn=Request

@@ -332,7 +332,7 @@ pub fn dynamodb_table_config() -> AwsccSchemaConfig {
     AwsccSchemaConfig {
         aws_type_name: "AWS::DynamoDB::Table",
         resource_type_name: "dynamodb.Table",
-        primary_identifier: &[crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "TableName", dsl_name: "table_name" }],
+        primary_identifier: &[crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "TableName", dsl_name: "table_name", origin: crate::schemas::config::IdentifierOrigin::Request }],
         exclusive_groups: &[],
         tags: Some(TagsProperty { provider_name: "Tags", wire: TagsWire::KeyValueList }),
         await_on_read_back: vec![],

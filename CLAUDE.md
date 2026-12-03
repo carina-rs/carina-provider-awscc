@@ -107,6 +107,30 @@ Resource definitions are generated from CloudFormation resource type schemas:
 cargo run --bin codegen -- <schema-path>
 ```
 
+### Failed-create ownership
+
+Review primaryIdentifier origins when generating or changing a resource. Follow
+[Create identifier ownership](CODEGEN.md#create-identifier-ownership), classify
+new identifier components, and update the explicit snapshot after review.
+A FAILED/CANCEL_COMPLETE identifier or an issued handle alone does not authorize
+state recording. The provider requires a service-issued identifier component
+(W1) or a matching persisted not-found pre-read (W2); first-operation
+AlreadyExists always leaves no resource. Terminal failures without identifiers
+must not be preserved as in-flight requests. Keep the poll, resume, expired-token,
+and issued send-failure paths on the shared ownership decision.
+
+Use cached CFN schema text or AWS public documentation of the identifier format
+as the classification basis. Every comment at request_derived_primary_identifiers
+ends with `not measured on AWS`. The documentation-backed ServiceIssued identifiers are
+`EC2::SubnetRouteTableAssociation.Id`, the ELBv2 `LoadBalancerArn`,
+`TargetGroupArn`, and `ListenerArn`, `SNS::Subscription.Arn`, and CloudFront
+`OriginAccessControl.Id` and `ResponseHeadersPolicy.Id`: association IDs,
+service-generated ARN suffixes/UUIDs, or creation-assigned CloudFront IDs with
+separate `Name` properties; not measured on AWS. Keep `EC2::SecurityGroupIngress.Id` and
+`EC2::SecurityGroupEgress.Id` equally RequestDerived because the cached CFN
+description/format does not establish independence from the rule tuple;
+not measured on AWS. See CODEGEN.md for the documentation links.
+
 ## Adding a Resource: Required Tests
 
 When adding a new resource (see `CODEGEN.md` for the codegen steps), two

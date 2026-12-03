@@ -379,12 +379,12 @@ impl CcIssuedCreate for GuestIssuedCreate {
 
     fn identifier_reported(
         self,
-        identifier: CoreAppliedIdentifier,
+        identifier: carina_provider_awscc::provider::RecordableCreateIdentifier,
         observation: CoreObservation,
         error: CoreProviderError,
     ) -> Self::Verdict {
         self.0
-            .canonicalize(identifier)
+            .canonicalize(identifier.into_applied())
             .identifier_reported(observation_to_sdk(observation), error)
     }
 
@@ -460,12 +460,12 @@ impl CcIssuedCreate for GuestPolledIssuedCreate {
 
     fn identifier_reported(
         self,
-        identifier: CoreAppliedIdentifier,
+        identifier: carina_provider_awscc::provider::RecordableCreateIdentifier,
         observation: CoreObservation,
         error: CoreProviderError,
     ) -> Self::Verdict {
         self.0
-            .canonicalize(identifier)
+            .canonicalize(identifier.into_applied())
             .identifier_reported(observation_to_sdk(observation), error)
             .into()
     }
@@ -572,12 +572,12 @@ impl CcResumedCreate for GuestResumedCreate {
 
     fn identifier_reported(
         self,
-        identifier: CoreAppliedIdentifier,
+        identifier: carina_provider_awscc::provider::RecordableCreateIdentifier,
         observation: CoreObservation,
         error: CoreProviderError,
     ) -> Self::Verdict {
         self.0
-            .canonicalize(identifier)
+            .canonicalize(identifier.into_applied())
             .identifier_reported(observation_to_sdk(observation), error)
     }
 
@@ -692,12 +692,12 @@ impl CcIssuedCreate for GuestResentIssuedCreate {
 
     fn identifier_reported(
         self,
-        identifier: CoreAppliedIdentifier,
+        identifier: carina_provider_awscc::provider::RecordableCreateIdentifier,
         observation: CoreObservation,
         error: CoreProviderError,
     ) -> Self::Verdict {
         self.0
-            .canonicalize(identifier)
+            .canonicalize(identifier.into_applied())
             .identifier_reported(observation_to_sdk(observation), error)
             .into()
     }

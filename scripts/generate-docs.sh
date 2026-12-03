@@ -50,7 +50,11 @@ if [ ! -x "$CODEGEN_BIN" ]; then
 fi
 
 mkdir -p "$CACHE_DIR"
-rm -rf "$DOCS_DIR"
+# Delete only generated Markdown; preserve unrelated files and avoid recursive rm.
+if [ -d "$DOCS_DIR" ]; then
+    find "$DOCS_DIR" -type f -name '*.md' -delete
+    find "$DOCS_DIR" -depth -type d -empty -delete
+fi
 mkdir -p "$DOCS_DIR"
 
 # Derive resource types from generated schema files (single source of truth).

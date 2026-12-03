@@ -116,7 +116,7 @@ pub fn ssm_parameter_config() -> AwsccSchemaConfig {
     AwsccSchemaConfig {
         aws_type_name: "AWS::SSM::Parameter",
         resource_type_name: "ssm.Parameter",
-        primary_identifier: &[crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "Name", dsl_name: "name" }],
+        primary_identifier: &[crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "Name", dsl_name: "name", origin: crate::schemas::config::IdentifierOrigin::Request }],
         exclusive_groups: &[],
         tags: Some(TagsProperty { provider_name: "Tags", wire: TagsWire::Map }),
         await_on_read_back: vec![],

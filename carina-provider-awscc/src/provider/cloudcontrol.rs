@@ -23,13 +23,19 @@ use carina_plugin_sdk::PhasedToken;
 use carina_provider_protocol::{OperationKind, OperationStep, PendingPhase};
 use serde::{Deserialize, Serialize};
 
+use super::create_ownership::{
+    ClassifiedCreateFailure, CreateSucceeded, DeferredCreateError, ReadAbsentWitness,
+};
 use super::read_back::{ReadBackContinuation, ReadFailure, UpdateReadBackContinuation};
 
 use super::{
     AwsccProvider, CREATE_RETRY_INITIAL_DELAY_SECS, CREATE_RETRY_MAX_ATTEMPTS,
     CREATE_RETRY_MAX_DELAY_SECS, DELETE_RETRY_INITIAL_DELAY_SECS, DELETE_RETRY_MAX_ATTEMPTS,
     DELETE_RETRY_MAX_DELAY_SECS,
-    error_helpers::{CloudControlOperationFailure, api_error_with_meta_and_subject},
+    error_helpers::{
+        CloudControlOperationFailure, api_error_with_create_ownership,
+        api_error_with_meta_and_subject,
+    },
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,7 +74,10 @@ impl From<String> for RequestToken {
 }
 
 mod client_token {
-    use super::{OperationStatus, PhasedToken, ProviderError, ReadBackContinuation, RequestToken};
+    use super::{
+        DeferredCreateError, OperationStatus, PhasedToken, ProviderError, ReadAbsentWitness,
+        ReadBackContinuation, RequestToken,
+    };
     use serde::{Deserialize, Serialize};
 
     /// Opaque idempotency token for one logical CloudControl request.
@@ -108,6 +117,10 @@ mod client_token {
 
     fn fresh_client_token() -> ClientToken {
         ClientToken(uuid::Uuid::new_v4().to_string())
+    }
+
+    fn is_false(value: &bool) -> bool {
+        !value
     }
 
     fn default_create_poll_after_secs() -> u32 {
@@ -261,6 +274,10 @@ mod client_token {
         attempt: u32,
         #[serde(default = "fresh_client_token")]
         client_token: ClientToken,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        read_absent: Option<ReadAbsentWitness>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        terminal_retry: bool,
         #[serde(default = "default_create_poll_after_secs")]
         poll_after_secs: u32,
     }
@@ -274,6 +291,8 @@ mod client_token {
             Self {
                 attempt: 0,
                 client_token: fresh_client_token(),
+                read_absent: None,
+                terminal_retry: false,
                 poll_after_secs: default_create_poll_after_secs(),
             }
         }
@@ -287,11 +306,33 @@ mod client_token {
             request: RequestToken,
             identifier: Option<String>,
         ) -> InFlightCreateRequest {
-            InFlightCreateRequest::new(request, self.attempt, identifier, self.poll_after_secs)
+            InFlightCreateRequest::new(
+                request,
+                self.attempt,
+                identifier,
+                self.poll_after_secs,
+                self.read_absent,
+                self.terminal_retry,
+            )
+        }
+
+        pub(crate) fn with_read_absent(mut self, witness: Option<ReadAbsentWitness>) -> Self {
+            self.read_absent = witness;
+            self
         }
 
         pub(crate) fn into_not_applied(self, error: ProviderError) -> NotAppliedCreate {
-            NotAppliedCreate(error)
+            self.into_not_applied_deferred(DeferredCreateError::provider(error))
+        }
+
+        pub(super) fn into_not_applied_deferred(
+            self,
+            error: DeferredCreateError,
+        ) -> NotAppliedCreate {
+            NotAppliedCreate {
+                error,
+                read_absent: self.read_absent,
+            }
         }
     }
 
@@ -301,6 +342,10 @@ mod client_token {
         attempt: u32,
         resends: u32,
         client_token: ClientToken,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        read_absent: Option<ReadAbsentWitness>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        terminal_retry: bool,
         #[serde(default = "default_create_poll_after_secs")]
         poll_after_secs: u32,
     }
@@ -323,7 +368,14 @@ mod client_token {
             request: RequestToken,
             identifier: Option<String>,
         ) -> InFlightCreateRequest {
-            InFlightCreateRequest::new(request, self.attempt, identifier, self.poll_after_secs)
+            InFlightCreateRequest::new(
+                request,
+                self.attempt,
+                identifier,
+                self.poll_after_secs,
+                self.read_absent.clone(),
+                self.terminal_retry,
+            )
         }
     }
 
@@ -332,6 +384,10 @@ mod client_token {
     pub struct InFlightCreateRequest {
         request: RequestToken,
         attempt: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        read_absent: Option<ReadAbsentWitness>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        terminal_retry: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         identifier: Option<String>,
         #[serde(default = "default_create_poll_after_secs")]
@@ -356,13 +412,21 @@ mod client_token {
             attempt: u32,
             identifier: Option<String>,
             poll_after_secs: u32,
+            read_absent: Option<ReadAbsentWitness>,
+            terminal_retry: bool,
         ) -> Self {
             Self {
                 request,
                 attempt,
                 identifier,
                 poll_after_secs,
+                read_absent,
+                terminal_retry,
             }
+        }
+
+        pub(crate) fn read_absent(&self) -> Option<&ReadAbsentWitness> {
+            self.read_absent.as_ref()
         }
 
         pub(super) fn with_identifier(self, identifier: Option<String>) -> Self {
@@ -397,31 +461,58 @@ mod client_token {
             self.request.attempt
         }
 
-        pub(crate) fn into_in_flight(self) -> InFlightCreateRequest {
-            self.request
+        pub(crate) fn identifier(&self) -> Option<&str> {
+            self.request.identifier()
+        }
+
+        pub(crate) fn read_absent(&self) -> Option<&ReadAbsentWitness> {
+            self.request.read_absent()
+        }
+
+        pub(crate) fn has_terminal_retry(&self) -> bool {
+            self.request.terminal_retry
         }
 
         pub(crate) fn retry_after_terminal_failure(self) -> NotIssuedCreate {
             NotIssuedCreate {
                 attempt: self.request.attempt + 1,
                 client_token: fresh_client_token(),
+                read_absent: self.request.read_absent,
+                terminal_retry: true,
                 poll_after_secs: self.request.poll_after_secs,
             }
         }
     }
 
-    /// Proof that a create failed before any send could have been accepted.
+    /// A create failure whose verdict leaves no resource in state.
     #[derive(Debug)]
     #[doc(hidden)]
-    pub struct NotAppliedCreate(ProviderError);
+    pub struct NotAppliedCreate {
+        error: DeferredCreateError,
+        read_absent: Option<ReadAbsentWitness>,
+    }
 
     impl NotAppliedCreate {
         pub fn into_error(self) -> ProviderError {
-            self.0
+            self.error.into_error()
         }
 
-        pub(crate) fn map_error(self, map: impl FnOnce(ProviderError) -> ProviderError) -> Self {
-            Self(map(self.0))
+        pub(crate) fn terminal(error: ProviderError) -> Self {
+            Self {
+                error: DeferredCreateError::provider(error),
+                read_absent: None,
+            }
+        }
+
+        pub(crate) fn into_parts(self) -> (DeferredCreateError, Option<ReadAbsentWitness>) {
+            (self.error, self.read_absent)
+        }
+
+        pub(crate) fn for_resource(self, id: carina_core::resource::ResourceId) -> Self {
+            Self {
+                error: self.error.for_resource(id),
+                ..self
+            }
         }
     }
 
@@ -674,6 +765,8 @@ mod client_token {
                 resends,
                 client_token: self.client_token,
                 poll_after_secs: self.poll_after_secs,
+                read_absent: self.read_absent,
+                terminal_retry: self.terminal_retry,
             }
         }
     }
@@ -689,6 +782,8 @@ mod client_token {
                 resends,
                 client_token: self.client_token.clone(),
                 poll_after_secs: self.poll_after_secs,
+                read_absent: self.read_absent.clone(),
+                terminal_retry: self.terminal_retry,
             }
         }
     }
@@ -742,6 +837,8 @@ mod client_token {
                 3,
                 None,
                 super::super::POLL_AFTER_SECS,
+                None,
+                false,
             )
         }
 
@@ -808,6 +905,39 @@ mod client_token {
                 serde_json::from_str(&json).expect("deserialize continuation");
             assert_eq!(decoded, continuation);
             assert_eq!(decoded.poll_after_secs(), 37);
+        }
+
+        #[test]
+        fn read_absent_witness_survives_every_create_phase_and_terminal_retry() {
+            let token: NotIssuedCreate = serde_json::from_value(serde_json::json!({
+                "attempt": 0, "client_token": "witness-token", "read_absent": "policy|role"
+            }))
+            .unwrap();
+            let unconfirmed = token.clone().into_unconfirmed(1).resend(2);
+            let accepted = unconfirmed
+                .to_in_flight(RequestToken::from("accepted"), Some("policy|role".into()));
+            let retried =
+                TerminallyFailedCreate::from_status(accepted.clone(), OperationStatus::Failed)
+                    .unwrap()
+                    .retry_after_terminal_failure();
+            let retried_accepted = retried
+                .clone()
+                .into_in_flight(RequestToken::from("retried"), None);
+            for operation in [
+                token.into(),
+                unconfirmed.into(),
+                accepted.into(),
+                retried.into(),
+                retried_accepted.into(),
+            ] {
+                let token = CcCreateToken::Operation(operation);
+                let json = serde_json::to_value(&token).unwrap();
+                assert_eq!(json["read_absent"], "policy|role");
+                assert_eq!(
+                    serde_json::from_value::<CcCreateToken>(json).unwrap(),
+                    token
+                );
+            }
         }
 
         #[test]
@@ -966,17 +1096,12 @@ pub(crate) enum CcCreateStatus {
     },
     Success {
         token: InFlightCreateRequest,
-        identifier: Option<String>,
+        success: CreateSucceeded,
     },
-    Failed {
-        failure: TerminallyFailedCreate,
-        identifier: Option<String>,
-        error_code: Option<HandlerErrorCode>,
-        status_message: String,
-    },
+    Failed(ClassifiedCreateFailure),
     RequestTokenNotFound {
         token: InFlightCreateRequest,
-        error: ProviderError,
+        error: DeferredCreateError,
     },
     StatusError {
         token: InFlightCreateRequest,
@@ -1331,12 +1456,20 @@ impl AwsccProvider {
                         )),
                     }),
                     NotIssuedDecision::Fail { not_issued } => {
-                        Err(not_issued.into_not_applied(api_error_with_meta_and_subject(
-                            "Failed to create resource",
-                            "cloudcontrol.CreateResource",
-                            CloudControlResourceSubject::type_only(type_name),
-                            *error,
-                        )))
+                        let subject = CloudControlResourceSubject::type_only(type_name);
+                        Err(
+                            not_issued.into_not_applied_deferred(DeferredCreateError::new(
+                                move |conflict| {
+                                    api_error_with_create_ownership(
+                                        "Failed to create resource",
+                                        "cloudcontrol.CreateResource",
+                                        subject,
+                                        *error,
+                                        conflict,
+                                    )
+                                },
+                            )),
+                        )
                     }
                 }
             }
@@ -1438,12 +1571,15 @@ impl AwsccProvider {
             Err(error) if Self::is_request_token_not_found_error(&error) => {
                 return CcCreateStatus::RequestTokenNotFound {
                     token,
-                    error: api_error_with_meta_and_subject(
-                        "Cloud Control request token is no longer known",
-                        "cloudcontrol.GetResourceRequestStatus",
-                        CloudControlRequestToken(request.as_str().to_string()),
-                        error,
-                    ),
+                    error: DeferredCreateError::new(move |conflict| {
+                        api_error_with_create_ownership(
+                            "Cloud Control request token is no longer known",
+                            "cloudcontrol.GetResourceRequestStatus",
+                            CloudControlRequestToken(request.as_str().to_string()),
+                            error,
+                            conflict,
+                        )
+                    }),
                 };
             }
             Err(error) => {
@@ -1480,19 +1616,21 @@ impl AwsccProvider {
                 token,
                 poll_after_secs: POLL_AFTER_SECS,
             },
-            Some(OperationStatus::Success) => CcCreateStatus::Success { token, identifier },
+            Some(OperationStatus::Success) => CcCreateStatus::Success {
+                token,
+                success: CreateSucceeded::from_progress(progress).expect("matched SUCCESS"),
+            },
             Some(status @ (OperationStatus::Failed | OperationStatus::CancelComplete)) => {
                 let failure = TerminallyFailedCreate::from_status(token, status.clone())
                     .expect("matched terminal create status constructs a failure witness");
-                CcCreateStatus::Failed {
+                CcCreateStatus::Failed(ClassifiedCreateFailure::classify(
                     failure,
-                    identifier,
-                    error_code: progress.error_code().cloned(),
-                    status_message: progress
+                    progress.error_code().cloned(),
+                    progress
                         .status_message()
                         .unwrap_or("Unknown error")
                         .to_string(),
-                }
+                ))
             }
             Some(future_status) => {
                 self.diagnostics

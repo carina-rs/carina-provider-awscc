@@ -126,8 +126,14 @@ fn emit_primary_identifier(schema: &CfnSchema) -> Result<String> {
             if !schema.properties.contains_key(prop) {
                 anyhow::bail!("primaryIdentifier property {prop:?} is not declared in properties");
             }
+            let read_only = schema.metadata().read_only_properties.as_ref()
+                .is_some_and(|paths| paths.contains(path));
+            let derived = request_derived_primary_identifiers().contains(&(schema.type_name.as_str(), prop));
+            anyhow::ensure!(!derived || read_only,
+                "request-derived identifier {}.{prop} must be read-only", schema.type_name);
+            let origin = if !read_only { "Request" } else if derived { "RequestDerived" } else { "ServiceIssued" };
             Ok(format!(
-                "crate::schemas::config::PrimaryIdentifierAttribute {{ provider_name: {}, dsl_name: {} }}",
+                "crate::schemas::config::PrimaryIdentifierAttribute {{ provider_name: {}, dsl_name: {}, origin: crate::schemas::config::IdentifierOrigin::{origin} }}",
                 rust_lit(prop),
                 rust_lit(&dsl_attribute_name(schema, prop)?)
             ))
@@ -7187,6 +7193,42 @@ impl ResourceTypeOverrides {
     }
 }
 
+/// Conservative read-only exceptions whose request independence is not established by cached CFN schema text or AWS documentation; not measured on AWS
+// Read-only identifiers treated as service-issued on the basis of AWS documentation, not measured on AWS
+// AWS::EC2::SubnetRouteTableAssociation Id: AssociateRouteTable issues rtbassoc-... (Ec2SubnetRouteTableAssociationId); not measured on AWS
+// AWS::ElasticLoadBalancingV2::LoadBalancer LoadBalancerArn: loadbalancer/app/<name>/<id> has a service-generated id; not measured on AWS
+// AWS::ElasticLoadBalancingV2::TargetGroup TargetGroupArn: targetgroup/<name>/<id> has a service-generated id; not measured on AWS
+// AWS::ElasticLoadBalancingV2::Listener ListenerArn: listener/app/<name>/<lb-id>/<listener-id> has a service-generated listener-id; not measured on AWS
+// AWS::SNS::Subscription Arn: the topic ARN plus a service-generated UUID; not measured on AWS
+// AWS::CloudFront::OriginAccessControl Id: CloudFront assigns Id on creation, as for Distribution; Name is separate; not measured on AWS
+// AWS::CloudFront::ResponseHeadersPolicy Id: CloudFront assigns Id on creation, as for Distribution; Name is separate; not measured on AWS
+fn request_derived_primary_identifiers() -> &'static [(&'static str, &'static str)] {
+    &[
+        // CFN TopicArn addresses TopicName; the ARN embeds the caller's name; not measured on AWS
+        ("AWS::SNS::Topic", "TopicArn"),
+        // CFN Url identifies the provider; Arn embeds its URL host; not measured on AWS
+        ("AWS::IAM::OIDCProvider", "Arn"),
+        // CFN FunctionARN embeds the request's Name; not measured on AWS
+        ("AWS::CloudFront::Function", "FunctionARN"),
+        // CFN destinations supply CidrBlock; no service-issued part; do not derive it for a pre-read; not measured on AWS
+        ("AWS::EC2::Route", "CidrBlock"),
+        // CFN AttachmentType follows InternetGatewayId vs VpnGatewayId; do not derive it for a pre-read; not measured on AWS
+        ("AWS::EC2::VPCGatewayAttachment", "AttachmentType"),
+        // CFN Id has no description; cannot settle issuance from schema text; not measured on AWS
+        ("AWS::Budgets::Budget", "Id"),
+        // CFN Id's organization pattern does not establish request independence; not measured on AWS
+        ("AWS::Organizations::Organization", "Id"),
+        // CFN says returned upon creation, not whether an existing instance's ARN can be returned; cannot settle from schema; not measured on AWS
+        ("AWS::SSO::Instance", "InstanceArn"),
+        // CFN explicitly permits Id to be GroupName in the default VPC; not measured on AWS
+        ("AWS::EC2::SecurityGroup", "Id"),
+        // CFN Id description/format does not establish independence from the rule tuple; not measured on AWS
+        ("AWS::EC2::SecurityGroupEgress", "Id"),
+        // CFN Id description/format does not establish independence from the rule tuple; not measured on AWS
+        ("AWS::EC2::SecurityGroupIngress", "Id"),
+    ]
+}
+
 fn resource_type_overrides() -> &'static ResourceTypeOverrides {
     #[cfg(test)]
     if let Some(overrides) = tests::TEST_RESOURCE_TYPE_OVERRIDES.with(|value| value.get()) {
@@ -13848,6 +13890,28 @@ mod tests {
         let raw = std::fs::read_to_string(path).expect("cached CFN schema");
         let source: serde_json::Value = serde_json::from_str(&raw).expect("cached CFN schema JSON");
         ParsedCfnSchema::from_json(source).expect("cached CFN schema parses")
+    }
+
+    #[test]
+    fn request_derived_identifier_exceptions_are_cached_read_only_primary_components() {
+        for &(type_name, property) in request_derived_primary_identifiers() {
+            let schema = cfn_schema_for_codegen_tests(type_name);
+            let pointer = format!("/properties/{property}");
+            assert!(
+                schema.source["primaryIdentifier"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&serde_json::json!(pointer)),
+                "{type_name}.{property}"
+            );
+            assert!(
+                schema.source["readOnlyProperties"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&serde_json::json!(pointer)),
+                "{type_name}.{property}"
+            );
+        }
     }
 
     #[test]

@@ -109,10 +109,19 @@ pub enum TagsWire {
     Map,
 }
 
+/// Origin of one CFN primaryIdentifier component.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IdentifierOrigin {
+    Request,
+    ServiceIssued,
+    RequestDerived,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct PrimaryIdentifierAttribute {
     pub provider_name: &'static str,
     pub dsl_name: &'static str,
+    pub origin: IdentifierOrigin,
 }
 
 #[cfg(test)]
@@ -160,6 +169,31 @@ pub(crate) fn validate_namespaced_enum(
 mod tests {
     use super::*;
     use crate::schemas::catalog::ported_upstream_tests::validate_iam_policy_document;
+
+    #[test]
+    fn primary_identifier_classification_snapshot() {
+        let mut rows: Vec<_> = crate::schemas::generated::configs()
+            .iter()
+            .map(|config| {
+                let attributes = config
+                    .primary_identifier
+                    .iter()
+                    .map(|attr| {
+                        format!("{}:{}={:?}", attr.provider_name, attr.dsl_name, attr.origin)
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("{} | {}", config.aws_type_name, attributes)
+            })
+            .collect();
+        rows.sort();
+        let actual = format!("{}\n", rows.join("\n"));
+        assert_eq!(
+            actual,
+            include_str!("primary_identifier_origins.snapshot"),
+            "classify the new identifier (service-issued vs request-derived) and update the snapshot"
+        );
+    }
 
     #[test]
     fn all_read_back_declarations_exist_and_budgets_remain_default() {

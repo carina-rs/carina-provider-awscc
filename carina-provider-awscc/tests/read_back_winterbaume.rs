@@ -45,6 +45,7 @@ const ARN: &str = "arn:aws:iam::123456789012:role/read-back-role";
 struct CloudControlService {
     populated: Mutex<VecDeque<bool>>,
     requests: AtomicUsize,
+    pre_reads: AtomicUsize,
     reads: AtomicUsize,
     statuses: AtomicUsize,
 }
@@ -76,6 +77,17 @@ impl MockService for CloudControlService {
             "GetResourceRequestStatus" => {
                 self.statuses.fetch_add(1, Ordering::Relaxed);
                 json!({"ProgressEvent":{"OperationStatus":"SUCCESS", "RequestToken":"read-back-create", "Identifier":ROLE}})
+            }
+            "GetResource" if self.requests.load(Ordering::Relaxed) == 0 => {
+                self.pre_reads.fetch_add(1, Ordering::Relaxed);
+                let input: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+                assert_eq!(input["Identifier"], ROLE);
+                // The ownership pre-read precedes creation and must not consume
+                // the script that models post-create output population.
+                return Box::pin(ready(MockResponse::json(
+                    404,
+                    json!({"__type": "ResourceNotFoundException", "message": "role absent before create"}).to_string(),
+                )));
             }
             "GetResource" => {
                 self.reads.fetch_add(1, Ordering::Relaxed);
@@ -204,6 +216,7 @@ async fn fixture(
     let service = Arc::new(CloudControlService {
         populated: Mutex::new(populated.iter().copied().collect()),
         requests: AtomicUsize::new(0),
+        pre_reads: AtomicUsize::new(0),
         reads: AtomicUsize::new(0),
         statuses: AtomicUsize::new(0),
     });
@@ -411,6 +424,7 @@ async fn read_back_completion_reaches_same_apply_dependent() {
     assert_eq!(result.success_count, 2);
     assert_eq!(provider.sinks.lock().unwrap()["record"], string(ARN));
     assert_eq!(service.requests.load(Ordering::Relaxed), 1);
+    assert_eq!(service.pre_reads.load(Ordering::Relaxed), 1);
     assert_eq!(service.reads.load(Ordering::Relaxed), 2);
     assert_eq!(
         *provider.sleeps.lock().unwrap(),
@@ -473,6 +487,7 @@ async fn exhausted_read_back_is_retried_by_next_apply() {
         assert!(sleeps[1] > Duration::ZERO && sleeps[1] <= Duration::from_secs(1));
     }
     assert_eq!(service.statuses.load(Ordering::Relaxed), 1);
+    assert_eq!(service.pre_reads.load(Ordering::Relaxed), 1);
     assert_eq!(service.reads.load(Ordering::Relaxed), 2);
 
     // The next apply refreshes the saved identifier before planning dependents.

@@ -19,6 +19,7 @@ mod arn_synthesis;
 pub mod assume_role;
 mod cloudcontrol;
 pub(crate) mod conversion;
+mod create_ownership;
 pub(crate) mod error_helpers;
 mod normalizer;
 mod operations;
@@ -36,6 +37,8 @@ use crate::references::InitializedState;
 use crate::schemas::config::AwsccSchemaConfig;
 use crate::sdk_config::{BoundedSdkConfig, SdkClients};
 use error_helpers::api_error_with_meta;
+
+pub use create_ownership::RecordableCreateIdentifier;
 
 // Re-export public API
 pub use cloudcontrol::{

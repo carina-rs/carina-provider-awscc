@@ -288,7 +288,7 @@ async fn create_dispatch_and_delete_steps_make_one_issue_and_one_status_call_eac
     };
     assert_eq!(cloudcontrol.calls("CreateResource"), 1);
     assert_eq!(cloudcontrol.calls("GetResourceRequestStatus"), 1);
-    assert_eq!(cloudcontrol.calls("GetResource"), 1);
+    assert_eq!(cloudcontrol.calls("GetResource"), 2);
 
     let stored_identifier = common::applied_identifier(cloudcontrol.stored_identifier().await);
     let delete_token = match provider
@@ -348,7 +348,7 @@ async fn native_provider_drives_create_and_delete_to_completion() {
         assert_eq!(created.identifier.as_deref(), Some(REPOSITORY_NAME));
         assert_eq!(cloudcontrol.calls("CreateResource"), 1);
         assert_eq!(cloudcontrol.calls("GetResourceRequestStatus"), 1);
-        assert_eq!(cloudcontrol.calls("GetResource"), 1);
+        assert_eq!(cloudcontrol.calls("GetResource"), 2);
 
         let stored_identifier = common::applied_identifier(cloudcontrol.stored_identifier().await);
         let permit = carina_core::executor::delete_permit_for_test(

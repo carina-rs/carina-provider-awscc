@@ -39,6 +39,70 @@ DSL naming, default_tags support, wire metadata, guards and both renderers consu
 this TagShape judgement. Its admitted map contains the resolved string leaves,
 collection bounds and source provenance. Rendering does not walk tag schemas again.
 
+## Create identifier ownership
+
+The generated primary identifier metadata in
+[config.rs](carina-provider-awscc/src/schemas/config.rs) preserves CFN component
+order, provider and DSL names, and each component's origin. Writable components
+are Request; read-only components default to ServiceIssued. The
+request_derived_primary_identifiers exceptions beside resource_type_overrides in
+[codegen.rs](carina-provider-awscc/src/bin/codegen.rs) mark read-only components
+whose independence from the request cannot be established from cached CFN schema
+text or AWS public documentation of the identifier format. Each comment at this
+list states its basis and ends with `not measured on AWS`.
+
+These read-only identifiers retain the ServiceIssued default on the basis of
+AWS documentation; not measured on AWS:
+
+| Identifier | Documentation basis |
+| --- | --- |
+| `AWS::EC2::SubnetRouteTableAssociation.Id` | [AssociateRouteTable](https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_AssociateRouteTable.html) returns an `rtbassoc-...` association ID, already typed here as `Ec2SubnetRouteTableAssociationId`; not measured on AWS. |
+| `AWS::ElasticLoadBalancingV2::LoadBalancer.LoadBalancerArn` | The [ELBv2 ARN format](https://docs.aws.amazon.com/service-authorization/latest/reference/list_elb-v2.html) is `loadbalancer/app/<name>/<id>`, with a service-generated ID; not measured on AWS. |
+| `AWS::ElasticLoadBalancingV2::TargetGroup.TargetGroupArn` | The [ELBv2 ARN format](https://docs.aws.amazon.com/service-authorization/latest/reference/list_elb-v2.html) is `targetgroup/<name>/<id>`, with a service-generated ID; not measured on AWS. |
+| `AWS::ElasticLoadBalancingV2::Listener.ListenerArn` | The [ELBv2 ARN format](https://docs.aws.amazon.com/service-authorization/latest/reference/list_elb-v2.html) is `listener/app/<name>/<lb-id>/<listener-id>`, with a service-generated listener ID; not measured on AWS. |
+| `AWS::SNS::Subscription.Arn` | The [Subscribe response](https://docs.aws.amazon.com/sns/latest/api/API_Subscribe.html) appends a service-generated UUID to the topic ARN; not measured on AWS. |
+| `AWS::CloudFront::OriginAccessControl.Id` | [CreateOriginAccessControl](https://docs.aws.amazon.com/cloudfront/latest/APIReference/API_CreateOriginAccessControl.html) returns an assigned Id separate from the request's Name, as for Distribution; not measured on AWS. |
+| `AWS::CloudFront::ResponseHeadersPolicy.Id` | [CreateResponseHeadersPolicy](https://docs.aws.amazon.com/cloudfront/latest/APIReference/API_CreateResponseHeadersPolicy.html) returns an assigned Id separate from the request's Name, as for Distribution; not measured on AWS. |
+
+`AWS::EC2::SecurityGroupIngress.Id` and `AWS::EC2::SecurityGroupEgress.Id` are
+both RequestDerived: neither cached CFN description/format establishes
+independence from the rule tuple; not measured on AWS. Neither supplies W1 or W2.
+
+Review every changed or newly generated primary identifier. Classify the new
+identifier (service-issued vs request-derived) and update the committed
+[identifier snapshot](carina-provider-awscc/src/schemas/primary_identifier_origins.snapshot).
+The provider unit test compares all generated types, ordered components, and
+origins against this snapshot; generation does not update it automatically.
+
+[create_ownership.rs](carina-provider-awscc/src/provider/create_ownership.rs)
+implements the failure policy. W1 is recomputed from a ServiceIssued component or
+an omitted Request component. W2 requires every component to be a supplied Request
+attribute and a not-found GetResource before the first CreateResource send. The
+provider persists that exact identifier as a defaulted read_absent token field
+across polling, resends, and restarts. Old tokens have no W2. Found or failed
+pre-reads still allow the create handler to run.
+
+First-operation AlreadyExists never records a resource or performs a failure
+read. Other terminal failures, expired-token reads, and issued send failures may
+record an identifier only with W1 or a matching W2. Refused failures with an absent
+resource leave no row; uncertain failures with evidence retain even an absent or
+failed read observation. Terminal failures without identifiers may schedule the
+existing message-based retry, but never leave a terminal request in flight.
+SUCCESS and its read-back continuation authorize the existing success path.
+
+Tokens also preserve terminal_retry, distinct from SDK send retries, so only a
+resend after a terminal handler failure changes AlreadyExists to uncertain.
+A token lacking this field defaults to the conservative first-operation rule.
+The native and WASM adapters require an opaque recording capability before they
+can report an identifier after failure; a raw echoed identifier cannot provide it.
+
+Regenerate from the committed cache when changing this metadata:
+
+```bash
+./carina-provider-awscc/scripts/generate-schemas.sh --from-cache-only
+./scripts/generate-docs.sh --from-cache-only
+```
+
 ## SDK Access
 
 The codegen binary and generated schemas do not construct SDK clients. The

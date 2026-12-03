@@ -61,7 +61,7 @@ pub fn ec2_vpc_gateway_attachment_config() -> AwsccSchemaConfig {
     AwsccSchemaConfig {
         aws_type_name: "AWS::EC2::VPCGatewayAttachment",
         resource_type_name: "ec2.VpcGatewayAttachment",
-        primary_identifier: &[crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "AttachmentType", dsl_name: "attachment_type" }, crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "VpcId", dsl_name: "vpc_id" }],
+        primary_identifier: &[crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "AttachmentType", dsl_name: "attachment_type", origin: crate::schemas::config::IdentifierOrigin::RequestDerived }, crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "VpcId", dsl_name: "vpc_id", origin: crate::schemas::config::IdentifierOrigin::Request }],
         exclusive_groups: &[],
         tags: None,
         await_on_read_back: vec![],

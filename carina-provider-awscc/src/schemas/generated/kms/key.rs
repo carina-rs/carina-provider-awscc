@@ -179,7 +179,7 @@ pub fn kms_key_config() -> AwsccSchemaConfig {
     AwsccSchemaConfig {
         aws_type_name: "AWS::KMS::Key",
         resource_type_name: "kms.Key",
-        primary_identifier: &[crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "KeyId", dsl_name: "key_id" }],
+        primary_identifier: &[crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "KeyId", dsl_name: "key_id", origin: crate::schemas::config::IdentifierOrigin::ServiceIssued }],
         exclusive_groups: &[],
         tags: Some(TagsProperty { provider_name: "Tags", wire: TagsWire::KeyValueList }),
         await_on_read_back: vec![],
