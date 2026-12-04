@@ -554,24 +554,24 @@ impl CcIssuedCreate for TestIssuedCreate {
 
     fn succeeded(
         self,
-        identifier: AppliedIdentifier,
+        identifier: carina_provider_awscc::provider::RecordableCreateIdentifier,
         attributes: BTreeMap<String, Value>,
     ) -> Result<Self::Step, Self::Verdict> {
         Ok(TestCreateStep::Succeeded {
-            identifier,
+            identifier: identifier.into_applied(),
             attributes,
         })
     }
 
     fn partial(
         self,
-        identifier: AppliedIdentifier,
+        identifier: carina_provider_awscc::provider::RecordableCreateIdentifier,
         attributes: BTreeMap<String, Value>,
         reason: ProviderError,
         missing_attributes: carina_provider_awscc::provider::read_back::NonEmptyAttributeNames,
     ) -> Result<Self::Step, Self::Verdict> {
         Ok(TestCreateStep::Partial {
-            identifier,
+            identifier: identifier.into_applied(),
             attributes,
             reason: reason.clone().into_host_for_test().to_string(),
             retryability: reason.retryability(),
@@ -668,21 +668,24 @@ impl CcResumedCreate for TestIssuedCreate {
 
     fn completed(
         self,
-        identifier: AppliedIdentifier,
+        identifier: carina_provider_awscc::provider::RecordableCreateIdentifier,
         state: AppliedState,
     ) -> Result<Self::Step, Self::Verdict> {
-        Ok(TestCreateStep::Completed { identifier, state })
+        Ok(TestCreateStep::Completed {
+            identifier: identifier.into_applied(),
+            state,
+        })
     }
 
     fn partial(
         self,
-        identifier: AppliedIdentifier,
+        identifier: carina_provider_awscc::provider::RecordableCreateIdentifier,
         attributes: BTreeMap<String, Value>,
         reason: ProviderError,
         missing_attributes: carina_provider_awscc::provider::read_back::NonEmptyAttributeNames,
     ) -> Result<Self::Step, Self::Verdict> {
         Ok(TestCreateStep::Partial {
-            identifier,
+            identifier: identifier.into_applied(),
             attributes,
             reason: reason.clone().into_host_for_test().to_string(),
             retryability: reason.retryability(),

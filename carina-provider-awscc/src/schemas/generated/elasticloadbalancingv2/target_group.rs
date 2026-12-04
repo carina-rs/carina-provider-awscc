@@ -241,7 +241,7 @@ pub fn elasticloadbalancingv2_target_group_config() -> AwsccSchemaConfig {
     AwsccSchemaConfig {
         aws_type_name: "AWS::ElasticLoadBalancingV2::TargetGroup",
         resource_type_name: "elasticloadbalancingv2.TargetGroup",
-        primary_identifier: &[crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "TargetGroupArn", dsl_name: "target_group_arn", origin: crate::schemas::config::IdentifierOrigin::ServiceIssued }],
+        primary_identifier: &[crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "TargetGroupArn", dsl_name: "target_group_arn", origin: crate::schemas::config::IdentifierOrigin::RequestDerived }],
         exclusive_groups: &[],
         tags: Some(TagsProperty { provider_name: "Tags", wire: TagsWire::KeyValueList }),
         await_on_read_back: vec![],

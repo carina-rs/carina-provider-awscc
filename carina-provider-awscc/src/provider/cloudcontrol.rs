@@ -119,10 +119,6 @@ mod client_token {
         ClientToken(uuid::Uuid::new_v4().to_string())
     }
 
-    fn is_false(value: &bool) -> bool {
-        !value
-    }
-
     fn default_create_poll_after_secs() -> u32 {
         super::POLL_AFTER_SECS
     }
@@ -276,8 +272,6 @@ mod client_token {
         client_token: ClientToken,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         read_absent: Option<ReadAbsentWitness>,
-        #[serde(default, skip_serializing_if = "is_false")]
-        terminal_retry: bool,
         #[serde(default = "default_create_poll_after_secs")]
         poll_after_secs: u32,
     }
@@ -292,7 +286,6 @@ mod client_token {
                 attempt: 0,
                 client_token: fresh_client_token(),
                 read_absent: None,
-                terminal_retry: false,
                 poll_after_secs: default_create_poll_after_secs(),
             }
         }
@@ -312,7 +305,6 @@ mod client_token {
                 identifier,
                 self.poll_after_secs,
                 self.read_absent,
-                self.terminal_retry,
             )
         }
 
@@ -344,8 +336,6 @@ mod client_token {
         client_token: ClientToken,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         read_absent: Option<ReadAbsentWitness>,
-        #[serde(default, skip_serializing_if = "is_false")]
-        terminal_retry: bool,
         #[serde(default = "default_create_poll_after_secs")]
         poll_after_secs: u32,
     }
@@ -374,7 +364,6 @@ mod client_token {
                 identifier,
                 self.poll_after_secs,
                 self.read_absent.clone(),
-                self.terminal_retry,
             )
         }
     }
@@ -386,8 +375,6 @@ mod client_token {
         attempt: u32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         read_absent: Option<ReadAbsentWitness>,
-        #[serde(default, skip_serializing_if = "is_false")]
-        terminal_retry: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         identifier: Option<String>,
         #[serde(default = "default_create_poll_after_secs")]
@@ -413,7 +400,6 @@ mod client_token {
             identifier: Option<String>,
             poll_after_secs: u32,
             read_absent: Option<ReadAbsentWitness>,
-            terminal_retry: bool,
         ) -> Self {
             Self {
                 request,
@@ -421,7 +407,6 @@ mod client_token {
                 identifier,
                 poll_after_secs,
                 read_absent,
-                terminal_retry,
             }
         }
 
@@ -469,16 +454,11 @@ mod client_token {
             self.request.read_absent()
         }
 
-        pub(crate) fn has_terminal_retry(&self) -> bool {
-            self.request.terminal_retry
-        }
-
         pub(crate) fn retry_after_terminal_failure(self) -> NotIssuedCreate {
             NotIssuedCreate {
                 attempt: self.request.attempt + 1,
                 client_token: fresh_client_token(),
                 read_absent: self.request.read_absent,
-                terminal_retry: true,
                 poll_after_secs: self.request.poll_after_secs,
             }
         }
@@ -766,7 +746,6 @@ mod client_token {
                 client_token: self.client_token,
                 poll_after_secs: self.poll_after_secs,
                 read_absent: self.read_absent,
-                terminal_retry: self.terminal_retry,
             }
         }
     }
@@ -783,7 +762,6 @@ mod client_token {
                 client_token: self.client_token.clone(),
                 poll_after_secs: self.poll_after_secs,
                 read_absent: self.read_absent.clone(),
-                terminal_retry: self.terminal_retry,
             }
         }
     }
@@ -838,7 +816,6 @@ mod client_token {
                 None,
                 super::super::POLL_AFTER_SECS,
                 None,
-                false,
             )
         }
 
@@ -908,7 +885,7 @@ mod client_token {
         }
 
         #[test]
-        fn read_absent_witness_survives_every_create_phase_and_terminal_retry() {
+        fn read_absent_witness_survives_every_create_phase_and_resend() {
             let token: NotIssuedCreate = serde_json::from_value(serde_json::json!({
                 "attempt": 0, "client_token": "witness-token", "read_absent": "policy|role"
             }))
@@ -937,6 +914,34 @@ mod client_token {
                     serde_json::from_value::<CcCreateToken>(json).unwrap(),
                     token
                 );
+            }
+        }
+
+        #[test]
+        fn legacy_terminal_retry_field_is_ignored_in_every_create_phase() {
+            // These operation payloads deliberately allow unknown fields; old
+            // tokens must not recover the previous AlreadyExists exception.
+            for mut legacy in [
+                serde_json::json!({
+                    "phase": "not_issued", "attempt": 1,
+                    "client_token": "legacy-create", "read_absent": "role"
+                }),
+                serde_json::json!({
+                    "phase": "unconfirmed", "attempt": 1, "resends": 1,
+                    "client_token": "legacy-create", "read_absent": "role"
+                }),
+                serde_json::json!({
+                    "phase": "in_flight", "attempt": 1, "request": "legacy-request",
+                    "identifier": "role", "read_absent": "role"
+                }),
+            ] {
+                let expected: CcCreateToken = serde_json::from_value(legacy.clone()).unwrap();
+                legacy["terminal_retry"] = serde_json::json!(true);
+                let decoded: CcCreateToken = serde_json::from_value(legacy).unwrap();
+                assert_eq!(decoded, expected);
+                let encoded = serde_json::to_value(decoded).unwrap();
+                assert!(encoded.get("terminal_retry").is_none());
+                assert_eq!(encoded["read_absent"], "role");
             }
         }
 

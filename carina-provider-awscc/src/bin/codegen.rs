@@ -128,10 +128,10 @@ fn emit_primary_identifier(schema: &CfnSchema) -> Result<String> {
             }
             let read_only = schema.metadata().read_only_properties.as_ref()
                 .is_some_and(|paths| paths.contains(path));
-            let derived = request_derived_primary_identifiers().contains(&(schema.type_name.as_str(), prop));
-            anyhow::ensure!(!derived || read_only,
-                "request-derived identifier {}.{prop} must be read-only", schema.type_name);
-            let origin = if !read_only { "Request" } else if derived { "RequestDerived" } else { "ServiceIssued" };
+            let service_issued = service_issued_primary_identifiers().contains(&(schema.type_name.as_str(), prop));
+            anyhow::ensure!(!service_issued || read_only,
+                "service-issued identifier {}.{prop} must be read-only", schema.type_name);
+            let origin = if !read_only { "Request" } else if service_issued { "ServiceIssued" } else { "RequestDerived" };
             Ok(format!(
                 "crate::schemas::config::PrimaryIdentifierAttribute {{ provider_name: {}, dsl_name: {}, origin: crate::schemas::config::IdentifierOrigin::{origin} }}",
                 rust_lit(prop),
@@ -7193,39 +7193,79 @@ impl ResourceTypeOverrides {
     }
 }
 
-/// Conservative read-only exceptions whose request independence is not established by cached CFN schema text or AWS documentation; not measured on AWS
-// Read-only identifiers treated as service-issued on the basis of AWS documentation, not measured on AWS
-// AWS::EC2::SubnetRouteTableAssociation Id: AssociateRouteTable issues rtbassoc-... (Ec2SubnetRouteTableAssociationId); not measured on AWS
-// AWS::ElasticLoadBalancingV2::LoadBalancer LoadBalancerArn: loadbalancer/app/<name>/<id> has a service-generated id; not measured on AWS
-// AWS::ElasticLoadBalancingV2::TargetGroup TargetGroupArn: targetgroup/<name>/<id> has a service-generated id; not measured on AWS
-// AWS::ElasticLoadBalancingV2::Listener ListenerArn: listener/app/<name>/<lb-id>/<listener-id> has a service-generated listener-id; not measured on AWS
-// AWS::SNS::Subscription Arn: the topic ARN plus a service-generated UUID; not measured on AWS
-// AWS::CloudFront::OriginAccessControl Id: CloudFront assigns Id on creation, as for Distribution; Name is separate; not measured on AWS
-// AWS::CloudFront::ResponseHeadersPolicy Id: CloudFront assigns Id on creation, as for Distribution; Name is separate; not measured on AWS
-fn request_derived_primary_identifiers() -> &'static [(&'static str, &'static str)] {
+/// Read-only primary components explicitly reviewed as evidence of creation.
+/// New read-only identifiers default to RequestDerived until reviewed here.
+// Deliberately excluded read-only identifiers:
+// AWS::SNS::Topic.TopicArn: CFN TopicArn embeds TopicName and CreateTopic returns an existing same-name topic; not measured on AWS
+// AWS::IAM::OIDCProvider.Arn: CFN Url identifies the provider and Arn embeds its URL host; not measured on AWS
+// AWS::CloudFront::Function.FunctionARN: CFN FunctionARN embeds the request's Name; not measured on AWS
+// AWS::EC2::Route.CidrBlock: CFN destinations supply CidrBlock with no service-issued part; do not derive it for a pre-read; not measured on AWS
+// AWS::EC2::VPCGatewayAttachment.AttachmentType: CFN AttachmentType follows InternetGatewayId vs VpnGatewayId; do not derive it for a pre-read; not measured on AWS
+// AWS::Budgets::Budget.Id: CFN Id has no description and does not establish issuance independent of the request; not measured on AWS
+// AWS::Organizations::Organization.Id: CFN Id's organization pattern does not establish independence from the existing organization; not measured on AWS
+// AWS::SSO::Instance.InstanceArn: CFN says returned upon creation without excluding return of an existing instance's ARN; not measured on AWS
+// AWS::EC2::SecurityGroup.Id: CFN explicitly permits Id to be GroupName in the default VPC; not measured on AWS
+// AWS::EC2::SecurityGroupIngress.Id: CFN Id description/format does not establish independence from the rule tuple; not measured on AWS
+// AWS::EC2::SecurityGroupEgress.Id: CFN Id description/format does not establish independence from the rule tuple; not measured on AWS
+// AWS::ElasticLoadBalancingV2::LoadBalancer.LoadBalancerArn: CreateLoadBalancer is idempotent for the same name/settings and returns the existing resource despite its generated ARN suffix; not measured on AWS
+// AWS::ElasticLoadBalancingV2::TargetGroup.TargetGroupArn: CreateTargetGroup is idempotent for the same name/settings and returns the existing resource despite its generated ARN suffix; not measured on AWS
+// AWS::SNS::Subscription.Arn: Subscribe is idempotent for the same topic/protocol/endpoint and returns the existing subscription ARN; not measured on AWS
+// AWS::EC2::SubnetRouteTableAssociation.Id: AssociateRouteTable for an already associated subnet/route table pair may return the existing association ID; not measured on AWS
+// AWS::EC2::VPCPeeringConnection.Id: duplicate CreateVpcPeeringConnection requests for the same VPC pair may return the existing connection; not measured on AWS
+fn service_issued_primary_identifiers() -> &'static [(&'static str, &'static str)] {
     &[
-        // CFN TopicArn addresses TopicName; the ARN embeds the caller's name; not measured on AWS
-        ("AWS::SNS::Topic", "TopicArn"),
-        // CFN Url identifies the provider; Arn embeds its URL host; not measured on AWS
-        ("AWS::IAM::OIDCProvider", "Arn"),
-        // CFN FunctionARN embeds the request's Name; not measured on AWS
-        ("AWS::CloudFront::Function", "FunctionARN"),
-        // CFN destinations supply CidrBlock; no service-issued part; do not derive it for a pre-read; not measured on AWS
-        ("AWS::EC2::Route", "CidrBlock"),
-        // CFN AttachmentType follows InternetGatewayId vs VpnGatewayId; do not derive it for a pre-read; not measured on AWS
-        ("AWS::EC2::VPCGatewayAttachment", "AttachmentType"),
-        // CFN Id has no description; cannot settle issuance from schema text; not measured on AWS
-        ("AWS::Budgets::Budget", "Id"),
-        // CFN Id's organization pattern does not establish request independence; not measured on AWS
-        ("AWS::Organizations::Organization", "Id"),
-        // CFN says returned upon creation, not whether an existing instance's ARN can be returned; cannot settle from schema; not measured on AWS
-        ("AWS::SSO::Instance", "InstanceArn"),
-        // CFN explicitly permits Id to be GroupName in the default VPC; not measured on AWS
-        ("AWS::EC2::SecurityGroup", "Id"),
-        // CFN Id description/format does not establish independence from the rule tuple; not measured on AWS
-        ("AWS::EC2::SecurityGroupEgress", "Id"),
-        // CFN Id description/format does not establish independence from the rule tuple; not measured on AWS
-        ("AWS::EC2::SecurityGroupIngress", "Id"),
+        // CloudFront CreateDistribution assigns Id to a new distribution and rejects a reused CallerReference with DistributionAlreadyExists; not measured on AWS
+        ("AWS::CloudFront::Distribution", "Id"),
+        // CloudFront CreateOriginAccessControl assigns Id separately from Name and rejects duplicate names with OriginAccessControlAlreadyExists; not measured on AWS
+        ("AWS::CloudFront::OriginAccessControl", "Id"),
+        // CloudFront CreateResponseHeadersPolicy assigns Id separately from Name and rejects duplicate names with ResponseHeadersPolicyAlreadyExists; not measured on AWS
+        ("AWS::CloudFront::ResponseHeadersPolicy", "Id"),
+        // EC2 AllocateAddress allocates PublicIp for a new EIP; repeated allocation creates another allocation or fails rather than returning an existing allocation; not measured on AWS
+        ("AWS::EC2::EIP", "PublicIp"),
+        // EC2 AllocateAddress returns a fresh AllocationId for each allocation; repeated allocation creates another allocation or fails; not measured on AWS
+        ("AWS::EC2::EIP", "AllocationId"),
+        // CFN calls Id service-generated; EC2 CreateEgressOnlyInternetGateway allocates a new gateway or rejects a conflicting gateway for the VPC; not measured on AWS
+        ("AWS::EC2::EgressOnlyInternetGateway", "Id"),
+        // EC2 CreateFlowLogs returns newly allocated FlowLogIds and reports FlowLogAlreadyExists for duplicate resource/destination settings; not measured on AWS
+        ("AWS::EC2::FlowLog", "Id"),
+        // EC2 CreateIpam returns a new ipam-* ID; another create allocates a distinct IPAM or fails its scope/limit checks; not measured on AWS
+        ("AWS::EC2::IPAM", "IpamId"),
+        // EC2 CreateIpamPool allocates a new ipam-pool-* ID; repeated pool settings create another pool rather than addressing an existing one; not measured on AWS
+        ("AWS::EC2::IPAMPool", "IpamPoolId"),
+        // CFN describes allocating a gateway; EC2 CreateInternetGateway returns a fresh igw-* ID for each create, including repeated settings; not measured on AWS
+        ("AWS::EC2::InternetGateway", "InternetGatewayId"),
+        // EC2 CreateNatGateway allocates a new nat-* ID; repeated subnet settings create a separate gateway or fail on an already associated EIP; not measured on AWS
+        ("AWS::EC2::NatGateway", "NatGatewayId"),
+        // EC2 CreateRouteTable allocates a new rtb-* ID; repeated creates in the same VPC make separate route tables; not measured on AWS
+        ("AWS::EC2::RouteTable", "RouteTableId"),
+        // EC2 CreateSubnet allocates a fresh subnet-* ID and rejects a duplicate overlapping CIDR with InvalidSubnet.Conflict; not measured on AWS
+        ("AWS::EC2::Subnet", "SubnetId"),
+        // EC2 CreateTransitGateway allocates a new tgw-* ID; repeated settings create distinct transit gateways rather than returning an existing one; not measured on AWS
+        ("AWS::EC2::TransitGateway", "Id"),
+        // EC2 CreateTransitGatewayVpcAttachment allocates tgw-attach-* and rejects an existing VPC attachment with DuplicateTransitGatewayAttachment; not measured on AWS
+        ("AWS::EC2::TransitGatewayAttachment", "Id"),
+        // EC2 CreateVpc allocates a new vpc-* ID; repeating the CIDR creates a separate VPC rather than returning an existing one; not measured on AWS
+        ("AWS::EC2::VPC", "VpcId"),
+        // EC2 CreateVpcEndpoint allocates a fresh vpce-* ID; repeated settings create another endpoint or fail on conflicting endpoint associations; not measured on AWS
+        ("AWS::EC2::VPCEndpoint", "Id"),
+        // EC2 CreateVpnGateway allocates a new vgw-* ID; repeating gateway settings allocates another gateway rather than returning an existing one; not measured on AWS
+        ("AWS::EC2::VPNGateway", "VPNGatewayId"),
+        // ELBv2 ARN documentation gives ListenerArn a service-generated listener-id; CreateListener reports DuplicateListener for an occupied load-balancer port; not measured on AWS
+        ("AWS::ElasticLoadBalancingV2::Listener", "ListenerArn"),
+        // CFN GroupId is a UUID; IdentityStore CreateGroup returns the newly created group's ID and rejects a duplicate unique DisplayName with ConflictException; not measured on AWS
+        ("AWS::IdentityStore::Group", "GroupId"),
+        // CFN MembershipId is a UUID; IdentityStore CreateGroupMembership returns a newly created membership ID and rejects duplicate membership with ConflictException; not measured on AWS
+        ("AWS::IdentityStore::GroupMembership", "MembershipId"),
+        // KMS CreateKey assigns a unique KeyId to a new key; repeating key settings creates another key rather than returning an existing one; not measured on AWS
+        ("AWS::KMS::Key", "KeyId"),
+        // CFN calls AccountId the new account's unique ID; Organizations CreateAccount rejects a reused email with EMAIL_ALREADY_EXISTS; not measured on AWS
+        ("AWS::Organizations::Account", "AccountId"),
+        // Route53 CreateHostedZone assigns a new zone ID even for the same DNS name and rejects a reused CallerReference with HostedZoneAlreadyExists; not measured on AWS
+        ("AWS::Route53::HostedZone", "Id"),
+        // CFN PermissionSetArn contains a generated ps-* ID separate from Name; SSO CreatePermissionSet rejects duplicate names with ConflictException; not measured on AWS
+        ("AWS::SSO::PermissionSet", "PermissionSetArn"),
+        // WAFv2 CreateWebACL assigns a unique Id separately from Name/Scope and rejects duplicate named ACLs with WAFDuplicateItemException; not measured on AWS
+        ("AWS::WAFv2::WebACL", "Id"),
     ]
 }
 
@@ -13893,9 +13933,18 @@ mod tests {
     }
 
     #[test]
-    fn request_derived_identifier_exceptions_are_cached_read_only_primary_components() {
-        for &(type_name, property) in request_derived_primary_identifiers() {
+    fn service_issued_identifier_allow_list_entries_are_cached_read_only_primary_components() {
+        let mut seen = HashSet::new();
+        for &(type_name, property) in service_issued_primary_identifiers() {
+            assert!(
+                seen.insert((type_name, property)),
+                "duplicate {type_name}.{property}"
+            );
             let schema = cfn_schema_for_codegen_tests(type_name);
+            assert!(
+                schema.properties.contains_key(property),
+                "{type_name}.{property}"
+            );
             let pointer = format!("/properties/{property}");
             assert!(
                 schema.source["primaryIdentifier"]
@@ -13910,6 +13959,35 @@ mod tests {
                     .unwrap()
                     .contains(&serde_json::json!(pointer)),
                 "{type_name}.{property}"
+            );
+        }
+    }
+
+    #[test]
+    fn new_read_only_primary_components_default_to_request_derived() {
+        for type_name in ["AWS::Example::NewResource", "AWS::EC2::VPC"] {
+            let schema = ParsedCfnSchema::from_json(serde_json::json!({
+                "typeName": type_name,
+                "properties": {
+                    "NewId": {"type": "string"},
+                    "Name": {"type": "string"}
+                },
+                "primaryIdentifier": ["/properties/NewId", "/properties/Name"],
+                "readOnlyProperties": ["/properties/NewId"]
+            }))
+            .unwrap();
+            let identifiers = emit_primary_identifier(&schema).unwrap();
+            assert!(
+                identifiers.contains("IdentifierOrigin::RequestDerived"),
+                "{type_name}: {identifiers}"
+            );
+            assert!(
+                identifiers.contains("IdentifierOrigin::Request }"),
+                "{type_name}: {identifiers}"
+            );
+            assert!(
+                !identifiers.contains("IdentifierOrigin::ServiceIssued"),
+                "{type_name}: {identifiers}"
             );
         }
     }

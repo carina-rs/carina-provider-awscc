@@ -110,23 +110,39 @@ cargo run --bin codegen -- <schema-path>
 ### Failed-create ownership
 
 Review primaryIdentifier origins when generating or changing a resource. Follow
-[Create identifier ownership](CODEGEN.md#create-identifier-ownership), classify
-new identifier components, and update the explicit snapshot after review.
+[Create identifier ownership](CODEGEN.md#create-identifier-ownership). New
+read-only identifier components default to RequestDerived and supply no ownership
+evidence. Only explicit (CFN type, attribute) entries in
+service_issued_primary_identifiers in
+[codegen.rs](carina-provider-awscc/src/bin/codegen.rs) are ServiceIssued. Add an
+entry only with a cached CFN schema or AWS documentation basis for fresh service
+issuance and duplicate-create behavior; each basis comment ends with
+`not measured on AWS`. Identifier shape or a generated suffix alone is insufficient.
+The codegen test rejects entries that no longer name a cached read-only primary
+identifier component. The allow-list replaces the identifier snapshot.
+
 A FAILED/CANCEL_COMPLETE identifier or an issued handle alone does not authorize
 state recording. The provider requires a service-issued identifier component
-(W1) or a matching persisted not-found pre-read (W2); first-operation
-AlreadyExists always leaves no resource. Terminal failures without identifiers
-must not be preserved as in-flight requests. Keep the poll, resume, expired-token,
-and issued send-failure paths on the shared ownership decision.
+(W1), an omitted Request component (W1), or a matching persisted not-found pre-read
+(W2). Every FAILED AlreadyExists leaves no resource and performs no failure read,
+including after a resend and with W1 or W2. A pre-read before the first send
+cannot establish who created a resource between sends. Old tokens carrying
+terminal_retry remain readable, but that field is ignored. Terminal failures
+without identifiers must not be preserved as in-flight requests. Keep the poll,
+resume, expired-token, and issued send-failure paths on the shared ownership decision.
 
-Use cached CFN schema text or AWS public documentation of the identifier format
-as the classification basis. Every comment at request_derived_primary_identifiers
-ends with `not measured on AWS`. The documentation-backed ServiceIssued identifiers are
-`EC2::SubnetRouteTableAssociation.Id`, the ELBv2 `LoadBalancerArn`,
-`TargetGroupArn`, and `ListenerArn`, `SNS::Subscription.Arn`, and CloudFront
-`OriginAccessControl.Id` and `ResponseHeadersPolicy.Id`: association IDs,
-service-generated ARN suffixes/UUIDs, or creation-assigned CloudFront IDs with
-separate `Name` properties; not measured on AWS. Keep `EC2::SecurityGroupIngress.Id` and
+The allow-list retains 26 read-only components across 25 types, including both
+EC2 EIP components. Every read-only component of a composite identifier needs
+its own entry to be ServiceIssued. Reasons for notable excluded types remain
+beside the allow-list, each ending with `not measured on AWS`.
+ELBv2 `LoadBalancerArn` and `TargetGroupArn` are RequestDerived because their
+create APIs are idempotent for the same name and settings and return the existing
+resource. `SNS::Subscription.Arn` is RequestDerived because Subscribe returns the
+existing ARN for the same topic/protocol/endpoint. `EC2::SubnetRouteTableAssociation.Id`
+and `EC2::VPCPeeringConnection.Id` are RequestDerived because duplicate association
+or VPC-pair requests may return the existing identifier. A generated suffix does
+not prove creation by this request; these five types supply neither W1 nor W2;
+not measured on AWS. Keep `EC2::SecurityGroupIngress.Id` and
 `EC2::SecurityGroupEgress.Id` equally RequestDerived because the cached CFN
 description/format does not establish independence from the rule tuple;
 not measured on AWS. See CODEGEN.md for the documentation links.

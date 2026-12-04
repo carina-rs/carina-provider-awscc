@@ -39,7 +39,7 @@ use indexmap::IndexMap;
 use super::conversion::{aws_value_to_dsl_with_defs, dsl_value_to_aws_with_defs};
 use super::create_ownership::{
     ClassifiedCreateFailure, CreateOwnershipDecision, CreateSucceeded, DeferredCreateError,
-    FailureReadPolicy, RecordableCreateIdentifier,
+    FailedCreateDecision, RecordableCreateIdentifier, UnknownCreateDecision,
 };
 use super::error_helpers::{
     CloudControlOperationFailure, CreateOwnershipConflict, cloudcontrol_failure_retryability,
@@ -125,12 +125,12 @@ pub trait CcIssuedCreate {
     fn identifier(&self) -> &AppliedIdentifier;
     fn succeeded(
         self,
-        identifier: AppliedIdentifier,
+        identifier: RecordableCreateIdentifier,
         attributes: BTreeMap<String, Value>,
     ) -> Result<Self::Step, Self::Verdict>;
     fn partial(
         self,
-        identifier: AppliedIdentifier,
+        identifier: RecordableCreateIdentifier,
         attributes: BTreeMap<String, Value>,
         reason: ProviderError,
         missing_attributes: NonEmptyAttributeNames,
@@ -215,12 +215,12 @@ pub trait CcResumedCreate {
     fn identifier(&self) -> &AppliedIdentifier;
     fn completed(
         self,
-        identifier: AppliedIdentifier,
+        identifier: RecordableCreateIdentifier,
         state: AppliedState,
     ) -> Result<Self::Step, Self::Verdict>;
     fn partial(
         self,
-        identifier: AppliedIdentifier,
+        identifier: RecordableCreateIdentifier,
         attributes: BTreeMap<String, Value>,
         reason: ProviderError,
         missing_attributes: NonEmptyAttributeNames,
@@ -423,23 +423,23 @@ impl CcIssuedCreate for IssuedCreate {
 
     fn succeeded(
         self,
-        identifier: AppliedIdentifier,
+        identifier: RecordableCreateIdentifier,
         attributes: BTreeMap<String, Value>,
     ) -> Result<Self::Step, Self::Verdict> {
         Ok(CoreCreateStep::Done(
-            self.canonicalize(identifier)
+            self.canonicalize(identifier.into_applied())
                 .succeeded(attributes.into_iter().collect()),
         ))
     }
 
     fn partial(
         self,
-        identifier: AppliedIdentifier,
+        identifier: RecordableCreateIdentifier,
         attributes: BTreeMap<String, Value>,
         reason: ProviderError,
         missing_attributes: NonEmptyAttributeNames,
     ) -> Result<Self::Step, Self::Verdict> {
-        let finishing = self.canonicalize(identifier);
+        let finishing = self.canonicalize(identifier.into_applied());
         Ok(CoreCreateStep::Done(finishing.partial(
             attributes.into_iter().collect(),
             partial_read_diagnostic(reason, missing_attributes),
@@ -529,24 +529,25 @@ impl CcResumedCreate for ResumedCreate {
 
     fn completed(
         self,
-        identifier: AppliedIdentifier,
+        identifier: RecordableCreateIdentifier,
         state: AppliedState,
     ) -> Result<Self::Step, Self::Verdict> {
         Ok(CoreResumeStep::Done(
-            self.canonicalize(identifier).completed(state),
+            self.canonicalize(identifier.into_applied())
+                .completed(state),
         ))
     }
 
     fn partial(
         self,
-        identifier: AppliedIdentifier,
+        identifier: RecordableCreateIdentifier,
         attributes: BTreeMap<String, Value>,
         reason: ProviderError,
         missing_attributes: NonEmptyAttributeNames,
     ) -> Result<Self::Step, Self::Verdict> {
         let diagnostic = partial_read_diagnostic(reason, missing_attributes);
         Ok(CoreResumeStep::Done(
-            self.canonicalize(identifier)
+            self.canonicalize(identifier.into_applied())
                 .partial(attributes.into_iter().collect(), diagnostic),
         ))
     }
@@ -659,23 +660,23 @@ impl CcIssuedCreate for ResentIssuedCreate {
 
     fn succeeded(
         self,
-        identifier: AppliedIdentifier,
+        identifier: RecordableCreateIdentifier,
         attributes: BTreeMap<String, Value>,
     ) -> Result<Self::Step, Self::Verdict> {
         Ok(CoreResumeStep::Done(
-            self.canonicalize(identifier)
+            self.canonicalize(identifier.into_applied())
                 .succeeded(attributes.into_iter().collect()),
         ))
     }
 
     fn partial(
         self,
-        identifier: AppliedIdentifier,
+        identifier: RecordableCreateIdentifier,
         attributes: BTreeMap<String, Value>,
         reason: ProviderError,
         missing_attributes: NonEmptyAttributeNames,
     ) -> Result<Self::Step, Self::Verdict> {
-        let finishing = self.canonicalize(identifier);
+        let finishing = self.canonicalize(identifier.into_applied());
         Ok(CoreResumeStep::Done(finishing.partial(
             attributes.into_iter().collect(),
             partial_read_diagnostic(reason, missing_attributes),
@@ -741,7 +742,6 @@ pub(super) enum CreateCompletion<A = Value> {
         missing_attributes: NonEmptyAttributeNames,
     },
     Failed {
-        identifier: AppliedIdentifier,
         error: ProviderError,
     },
 }
@@ -1235,24 +1235,20 @@ impl AwsccProvider {
                 let identifier = issued.identifier().clone();
                 let (error, witness) = failure.into_parts();
                 match self
-                    .decide_unknown_create(
+                    .decide_issued_send_failure(
                         resource,
                         config,
                         identifier,
                         witness.as_ref(),
-                        FailureReadPolicy::Uncertain,
                         error,
                     )
                     .await
                 {
-                    CreateOwnershipDecision::NoResource(error) => Err(issued.no_resource(error)),
-                    CreateOwnershipDecision::Record {
-                        identifier,
-                        observation,
-                        error,
-                    } => Err(issued.identifier_reported(identifier, observation, error)),
-                    CreateOwnershipDecision::Pending | CreateOwnershipDecision::Retry { .. } => {
-                        unreachable!("issued send failure is terminal")
+                    (CreateOwnershipDecision::NoResource(error), _) => {
+                        Err(issued.no_resource(error))
+                    }
+                    (CreateOwnershipDecision::Record { identifier, error }, observation) => {
+                        Err(issued.identifier_reported(identifier, observation, error))
                     }
                 }
             }
@@ -1377,31 +1373,23 @@ impl AwsccProvider {
                 config,
                 identifier,
                 token.read_absent(),
-                FailureReadPolicy::Expired,
                 token_error,
             )
             .await
         {
-            CreateOwnershipDecision::Record {
-                identifier,
-                observation: Observation::Read(found),
-                ..
-            } => {
+            UnknownCreateDecision::Record { identifier, read } => {
                 self.finish_create_success(
                     resource,
                     config,
                     issued,
                     identifier,
-                    Ok(found),
+                    Ok(read),
                     poll_request,
                 )
                 .await
             }
-            CreateOwnershipDecision::NoResource(error) => Err(issued.no_resource(error)),
-            CreateOwnershipDecision::Pending => issued.pending(token.into(), POLL_AFTER_SECS),
-            CreateOwnershipDecision::Record { .. } | CreateOwnershipDecision::Retry { .. } => {
-                unreachable!("expired-token recovery records only a found resource")
-            }
+            UnknownCreateDecision::NoResource(error) => Err(issued.no_resource(error)),
+            UnknownCreateDecision::Pending => issued.pending(token.into(), POLL_AFTER_SECS),
         }
     }
 
@@ -1464,13 +1452,13 @@ impl AwsccProvider {
             .decide_failed_create(resource, config, failure, fallback)
             .await
         {
-            CreateOwnershipDecision::NoResource(error) => Err(match poll {
+            FailedCreateDecision::NoResource(error) => Err(match poll {
                 CcOperationPoll::Unissued(attempt) => {
                     attempt.not_created(NotAppliedCreate::terminal(error))
                 }
                 CcOperationPoll::Issued(issued) => issued.no_resource(error),
             }),
-            CreateOwnershipDecision::Record {
+            FailedCreateDecision::Record {
                 identifier,
                 observation,
                 error,
@@ -1483,7 +1471,7 @@ impl AwsccProvider {
                 };
                 Err(issued.identifier_reported(identifier, observation, error))
             }
-            CreateOwnershipDecision::Retry {
+            FailedCreateDecision::Retry {
                 token,
                 poll_after_secs,
             } => match poll {
@@ -1492,9 +1480,6 @@ impl AwsccProvider {
                 }
                 CcOperationPoll::Issued(issued) => issued.pending(token.into(), poll_after_secs),
             },
-            CreateOwnershipDecision::Pending => {
-                unreachable!("a terminal failure never stays in flight")
-            }
         }
     }
 
@@ -1548,19 +1533,16 @@ impl AwsccProvider {
         completion: ReadBackCompletion,
         proof: RecordableCreateIdentifier,
     ) -> Result<I::Step, I::Verdict> {
+        let proof = proof.after_completion(&completion);
         match completion {
-            ReadBackCompletion::Success {
-                identifier,
-                attributes,
-            } => issued.succeeded(identifier, attributes),
+            ReadBackCompletion::Success { attributes, .. } => issued.succeeded(proof, attributes),
             ReadBackCompletion::Partial {
-                identifier,
                 attributes,
                 reason,
                 missing_attributes,
-            } => issued.partial(identifier, attributes, reason, missing_attributes),
-            ReadBackCompletion::Failed { identifier, error } => {
-                debug_assert_eq!(proof.identifier(), &identifier);
+                ..
+            } => issued.partial(proof, attributes, reason, missing_attributes),
+            ReadBackCompletion::Failed { error } => {
                 let (observation, error) = failed_read(error);
                 Err(issued.identifier_reported(proof, observation, error))
             }
@@ -1918,31 +1900,23 @@ impl AwsccProvider {
                 config,
                 identifier,
                 token.read_absent(),
-                FailureReadPolicy::Expired,
                 token_error,
             )
             .await
         {
-            CreateOwnershipDecision::Record {
-                identifier,
-                observation: Observation::Read(found),
-                ..
-            } => {
+            UnknownCreateDecision::Record { identifier, read } => {
                 self.finish_resumed_read(
                     resource,
                     config,
                     resumed,
                     identifier,
-                    Ok(found),
+                    Ok(read),
                     poll_request,
                 )
                 .await
             }
-            CreateOwnershipDecision::NoResource(error) => Err(resumed.no_resource(error)),
-            CreateOwnershipDecision::Pending => resumed.pending(token.into(), POLL_AFTER_SECS),
-            CreateOwnershipDecision::Record { .. } | CreateOwnershipDecision::Retry { .. } => {
-                unreachable!("expired-token recovery records only a found resource")
-            }
+            UnknownCreateDecision::NoResource(error) => Err(resumed.no_resource(error)),
+            UnknownCreateDecision::Pending => resumed.pending(token.into(), POLL_AFTER_SECS),
         }
     }
 
@@ -2005,13 +1979,13 @@ impl AwsccProvider {
             .decide_failed_create(resource, config, failure, fallback)
             .await
         {
-            CreateOwnershipDecision::NoResource(error) => Err(match resume {
+            FailedCreateDecision::NoResource(error) => Err(match resume {
                 CcOperationResume::Unissued(attempt) => {
                     attempt.not_created(NotAppliedCreate::terminal(error))
                 }
                 CcOperationResume::Issued(resumed) => resumed.no_resource(error),
             }),
-            CreateOwnershipDecision::Record {
+            FailedCreateDecision::Record {
                 identifier,
                 observation,
                 error,
@@ -2024,7 +1998,7 @@ impl AwsccProvider {
                 };
                 Err(resumed.identifier_reported(identifier, observation, error))
             }
-            CreateOwnershipDecision::Retry {
+            FailedCreateDecision::Retry {
                 token,
                 poll_after_secs,
             } => match resume {
@@ -2037,9 +2011,6 @@ impl AwsccProvider {
                     resumed.pending(token.into(), poll_after_secs)
                 }
             },
-            CreateOwnershipDecision::Pending => {
-                unreachable!("a terminal failure never stays in flight")
-            }
         }
     }
 
@@ -2090,23 +2061,23 @@ impl AwsccProvider {
         completion: ReadBackCompletion,
         proof: RecordableCreateIdentifier,
     ) -> Result<R::Step, R::Verdict> {
+        let proof = proof.after_completion(&completion);
         match completion {
-            ReadBackCompletion::Success {
-                identifier,
-                attributes,
-            } => {
-                let state =
-                    AppliedState::from_identifier(id.clone(), identifier.clone(), attributes);
-                resumed.completed(identifier, state)
+            ReadBackCompletion::Success { attributes, .. } => {
+                let state = AppliedState::from_identifier(
+                    id.clone(),
+                    proof.identifier().clone(),
+                    attributes,
+                );
+                resumed.completed(proof, state)
             }
             ReadBackCompletion::Partial {
-                identifier,
                 attributes,
                 reason,
                 missing_attributes,
-            } => resumed.partial(identifier, attributes, reason, missing_attributes),
-            ReadBackCompletion::Failed { identifier, error } => {
-                debug_assert_eq!(proof.identifier(), &identifier);
+                ..
+            } => resumed.partial(proof, attributes, reason, missing_attributes),
+            ReadBackCompletion::Failed { error } => {
                 let (observation, error) = failed_read(error);
                 Err(resumed.identifier_reported(proof, observation, error))
             }
@@ -2450,10 +2421,7 @@ impl AwsccProvider {
                 carina_core::provider_text::ProviderDiagnostic::new(reason),
                 missing_attributes.into(),
             )),
-            ReadBackCompletion::Failed {
-                identifier: _,
-                error,
-            } => OperationStep::Verdict(error),
+            ReadBackCompletion::Failed { error } => OperationStep::Verdict(error),
         }
     }
 
@@ -2750,7 +2718,9 @@ pub(super) fn cloudcontrol_create_failure(
     already_applied: bool,
     unowned_identifier: Option<&AppliedIdentifier>,
 ) -> ProviderError {
-    let retryability = if already_applied {
+    // Retrying an unowned create would replace this remediation with the next
+    // operation's AlreadyExists verdict, so handler retry hints cannot apply.
+    let retryability = if already_applied || unowned_identifier.is_some() {
         Retryability::Unclassified
     } else {
         cloudcontrol_failure_retryability(OperationKind::Create, error_code, status_message)
@@ -2813,17 +2783,14 @@ fn classify_read_back<A>(
     observed_attributes: impl Fn(BTreeMap<String, SnapshotValue>) -> ProviderResult<BTreeMap<String, A>>,
 ) -> ReadBackObservation<A> {
     if let Err(error) = validate_declarations(id, config) {
-        return ReadBackObservation::Incomplete(CreateCompletion::Failed { identifier, error });
+        return ReadBackObservation::Incomplete(CreateCompletion::Failed { error });
     }
     let (attributes, missing, reason, transience) = match read {
         Ok(ReadOutcome::Found { state }) => {
             let attributes = match observed_attributes(state.into_parts().2) {
                 Ok(attributes) => attributes,
                 Err(error) => {
-                    return ReadBackObservation::Incomplete(CreateCompletion::Failed {
-                        identifier,
-                        error,
-                    });
+                    return ReadBackObservation::Incomplete(CreateCompletion::Failed { error });
                 }
             };
             let missing = ReadBackRequirements::declared(config).missing(&attributes);
@@ -2868,7 +2835,6 @@ fn classify_read_back<A>(
                         Ok(attributes) => attributes,
                         Err(error) => {
                             return ReadBackObservation::Incomplete(CreateCompletion::Failed {
-                                identifier,
                                 error,
                             });
                         }
@@ -2918,7 +2884,6 @@ fn incomplete_read_back<A>(
         Ok(missing) => missing,
         Err(error) => {
             return CreateCompletion::Failed {
-                identifier,
                 error: ProviderError::internal_caused_by(
                     "invalid read-back missing attributes",
                     std::io::Error::other(error),
@@ -2994,10 +2959,7 @@ fn add_update_confirmation(
                 reason,
                 missing_attributes,
             },
-            Err(error) => CreateCompletion::Failed {
-                identifier: continuation.identifier().clone(),
-                error,
-            },
+            Err(error) => CreateCompletion::Failed { error },
         },
         CreateCompletion::Partial {
             identifier,
@@ -3011,7 +2973,7 @@ fn add_update_confirmation(
                 reason,
                 missing_attributes,
             },
-            Err(error) => CreateCompletion::Failed { identifier, error },
+            Err(error) => CreateCompletion::Failed { error },
         },
         terminal @ (CreateCompletion::Success { .. } | CreateCompletion::Failed { .. }) => terminal,
     }
@@ -3925,7 +3887,7 @@ mod tests {
 
         fn succeeded(
             self,
-            _identifier: AppliedIdentifier,
+            _identifier: RecordableCreateIdentifier,
             _attributes: BTreeMap<String, Value>,
         ) -> Result<Self::Step, Self::Verdict> {
             Ok(())
@@ -3933,7 +3895,7 @@ mod tests {
 
         fn partial(
             self,
-            _identifier: AppliedIdentifier,
+            _identifier: RecordableCreateIdentifier,
             _attributes: BTreeMap<String, Value>,
             _reason: ProviderError,
             _missing_attributes: NonEmptyAttributeNames,

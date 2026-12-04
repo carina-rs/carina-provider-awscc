@@ -44,35 +44,54 @@ collection bounds and source provenance. Rendering does not walk tag schemas aga
 The generated primary identifier metadata in
 [config.rs](carina-provider-awscc/src/schemas/config.rs) preserves CFN component
 order, provider and DSL names, and each component's origin. Writable components
-are Request; read-only components default to ServiceIssued. The
-request_derived_primary_identifiers exceptions beside resource_type_overrides in
-[codegen.rs](carina-provider-awscc/src/bin/codegen.rs) mark read-only components
-whose independence from the request cannot be established from cached CFN schema
-text or AWS public documentation of the identifier format. Each comment at this
-list states its basis and ends with `not measured on AWS`.
+are Request; read-only components default to RequestDerived and supply no
+ownership evidence. Only explicit (CFN type, attribute) entries in
+service_issued_primary_identifiers beside resource_type_overrides in
+[codegen.rs](carina-provider-awscc/src/bin/codegen.rs) become ServiceIssued. Each
+entry has a one-line cached CFN schema or AWS documentation basis for a fresh
+service-issued ID and for duplicate creates failing or creating a new resource
+instead of returning an existing one. Each basis comment ends with
+`not measured on AWS`; identifier shape or a generated suffix alone is insufficient.
 
-These read-only identifiers retain the ServiceIssued default on the basis of
+The allow-list covers 26 read-only components across 25 types. EC2 EIP lists both
+PublicIp and AllocationId. Every read-only component of a composite identifier
+needs its own entry to be ServiceIssued; writable components remain Request.
+Notable exclusions and their reasons remain as comments beside the allow-list.
+
+Examples of explicitly allow-listed ServiceIssued identifiers on the basis of
 AWS documentation; not measured on AWS:
 
 | Identifier | Documentation basis |
 | --- | --- |
-| `AWS::EC2::SubnetRouteTableAssociation.Id` | [AssociateRouteTable](https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_AssociateRouteTable.html) returns an `rtbassoc-...` association ID, already typed here as `Ec2SubnetRouteTableAssociationId`; not measured on AWS. |
-| `AWS::ElasticLoadBalancingV2::LoadBalancer.LoadBalancerArn` | The [ELBv2 ARN format](https://docs.aws.amazon.com/service-authorization/latest/reference/list_elb-v2.html) is `loadbalancer/app/<name>/<id>`, with a service-generated ID; not measured on AWS. |
-| `AWS::ElasticLoadBalancingV2::TargetGroup.TargetGroupArn` | The [ELBv2 ARN format](https://docs.aws.amazon.com/service-authorization/latest/reference/list_elb-v2.html) is `targetgroup/<name>/<id>`, with a service-generated ID; not measured on AWS. |
 | `AWS::ElasticLoadBalancingV2::Listener.ListenerArn` | The [ELBv2 ARN format](https://docs.aws.amazon.com/service-authorization/latest/reference/list_elb-v2.html) is `listener/app/<name>/<lb-id>/<listener-id>`, with a service-generated listener ID; not measured on AWS. |
-| `AWS::SNS::Subscription.Arn` | The [Subscribe response](https://docs.aws.amazon.com/sns/latest/api/API_Subscribe.html) appends a service-generated UUID to the topic ARN; not measured on AWS. |
 | `AWS::CloudFront::OriginAccessControl.Id` | [CreateOriginAccessControl](https://docs.aws.amazon.com/cloudfront/latest/APIReference/API_CreateOriginAccessControl.html) returns an assigned Id separate from the request's Name, as for Distribution; not measured on AWS. |
 | `AWS::CloudFront::ResponseHeadersPolicy.Id` | [CreateResponseHeadersPolicy](https://docs.aws.amazon.com/cloudfront/latest/APIReference/API_CreateResponseHeadersPolicy.html) returns an assigned Id separate from the request's Name, as for Distribution; not measured on AWS. |
+
+The following identifiers are RequestDerived because a create request may return
+an existing resource's identifier. A service-generated suffix alone does not
+prove that this request created the resource; not measured on AWS:
+
+| Identifier | Request-derived basis |
+| --- | --- |
+| `AWS::ElasticLoadBalancingV2::LoadBalancer.LoadBalancerArn` | [CreateLoadBalancer](https://docs.aws.amazon.com/elasticloadbalancing/latest/APIReference/API_CreateLoadBalancer.html) is idempotent for the same name and settings and returns the existing load balancer, including its generated ARN suffix; not measured on AWS. |
+| `AWS::ElasticLoadBalancingV2::TargetGroup.TargetGroupArn` | [CreateTargetGroup](https://docs.aws.amazon.com/elasticloadbalancing/latest/APIReference/API_CreateTargetGroup.html) is idempotent for the same name and settings and returns the existing target group ARN; not measured on AWS. |
+| `AWS::SNS::Subscription.Arn` | [Subscribe](https://docs.aws.amazon.com/sns/latest/api/API_Subscribe.html) is idempotent for the same topic/protocol/endpoint and returns the existing subscription ARN; not measured on AWS. |
+| `AWS::EC2::SubnetRouteTableAssociation.Id` | [AssociateRouteTable](https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_AssociateRouteTable.html) for an already associated subnet/route table pair may return the existing association ID; not measured on AWS. |
+| `AWS::EC2::VPCPeeringConnection.Id` | A duplicate [CreateVpcPeeringConnection](https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_CreateVpcPeeringConnection.html) request for the same VPC pair may return the existing connection; not measured on AWS. |
+
+These five types supply neither W1 nor W2.
 
 `AWS::EC2::SecurityGroupIngress.Id` and `AWS::EC2::SecurityGroupEgress.Id` are
 both RequestDerived: neither cached CFN description/format establishes
 independence from the rule tuple; not measured on AWS. Neither supplies W1 or W2.
 
-Review every changed or newly generated primary identifier. Classify the new
-identifier (service-issued vs request-derived) and update the committed
-[identifier snapshot](carina-provider-awscc/src/schemas/primary_identifier_origins.snapshot).
-The provider unit test compares all generated types, ordered components, and
-origins against this snapshot; generation does not update it automatically.
+Review every changed or newly generated primary identifier. A new read-only
+identifier supplies no evidence until explicitly allow-listed with a basis.
+The codegen test verifies that every entry names a cached type's declared,
+read-only primaryIdentifier component, so stale entries fail. A separate test
+checks the default for new types and new components of an allow-listed type.
+These checks replace the identifier snapshot: generation fails closed for new
+read-only components without requiring a snapshot update.
 
 [create_ownership.rs](carina-provider-awscc/src/provider/create_ownership.rs)
 implements the failure policy. W1 is recomputed from a ServiceIssued component or
@@ -82,19 +101,22 @@ provider persists that exact identifier as a defaulted read_absent token field
 across polling, resends, and restarts. Old tokens have no W2. Found or failed
 pre-reads still allow the create handler to run.
 
-First-operation AlreadyExists never records a resource or performs a failure
-read. Other terminal failures, expired-token reads, and issued send failures may
+Every FAILED AlreadyExists is class A: it never records a resource or performs
+a failure read, on any attempt and with or without W1 or W2. A not-found pre-read
+before the first send cannot establish who created a resource between sends.
+Other terminal failures, expired-token reads, and issued send failures may
 record an identifier only with W1 or a matching W2. Refused failures with an absent
 resource leave no row; uncertain failures with evidence retain even an absent or
 failed read observation. Terminal failures without identifiers may schedule the
 existing message-based retry, but never leave a terminal request in flight.
 SUCCESS and its read-back continuation authorize the existing success path.
 
-Tokens also preserve terminal_retry, distinct from SDK send retries, so only a
-resend after a terminal handler failure changes AlreadyExists to uncertain.
-A token lacking this field defaults to the conservative first-operation rule.
-The native and WASM adapters require an opaque recording capability before they
-can report an identifier after failure; a raw echoed identifier cannot provide it.
+Create operation tokens ignore unknown fields, including terminal_retry in old
+serialized tokens; the field is no longer stored or consulted.
+The native and WASM adapters require an opaque recording capability for success,
+partial success, and reporting an identifier after failure; a raw echoed identifier
+cannot provide it. A found resource without ownership evidence carries remediation
+and is never retryable, even if the handler reported throttling.
 
 Regenerate from the committed cache when changing this metadata:
 

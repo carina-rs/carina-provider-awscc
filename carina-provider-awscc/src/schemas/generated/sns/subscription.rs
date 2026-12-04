@@ -130,7 +130,7 @@ pub fn sns_subscription_config() -> AwsccSchemaConfig {
     AwsccSchemaConfig {
         aws_type_name: "AWS::SNS::Subscription",
         resource_type_name: "sns.Subscription",
-        primary_identifier: &[crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "Arn", dsl_name: "arn", origin: crate::schemas::config::IdentifierOrigin::ServiceIssued }],
+        primary_identifier: &[crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "Arn", dsl_name: "arn", origin: crate::schemas::config::IdentifierOrigin::RequestDerived }],
         exclusive_groups: &[],
         tags: None,
         await_on_read_back: vec![],
