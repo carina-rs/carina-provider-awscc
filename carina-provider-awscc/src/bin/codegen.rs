@@ -7214,8 +7214,8 @@ impl ResourceTypeOverrides {
 // AWS::EC2::SubnetRouteTableAssociation.Id: AssociateRouteTable for an already associated subnet/route table pair may return the existing association ID; not measured on AWS
 // AWS::EC2::VPCPeeringConnection.Id: duplicate CreateVpcPeeringConnection requests for the same VPC pair may return the existing connection; not measured on AWS
 // AWS::EC2::VPNGateway.VPNGatewayId: CreateVpnGateway may return an existing unattached gateway with identical parameters, so settings that are not a key can still match an existing resource; not measured on AWS
-// AWS::EC2::Subnet.SubnetId: (VpcId, CidrBlock) is a unique tuple; duplicate rejection rather than reuse is a behavior claim; first candidate to restore once measured; not measured on AWS
-// AWS::EC2::NatGateway.NatGatewayId: AllocationId can back only one NAT gateway; second candidate to restore once measured; not measured on AWS
+// AWS::EC2::Subnet.SubnetId: (VpcId, CidrBlock) is a unique tuple; duplicate rejection rather than reuse is a behavior claim; first candidate to include once measured; not measured on AWS
+// AWS::EC2::NatGateway.NatGatewayId: AllocationId can back only one NAT gateway; second candidate to include once measured; not measured on AWS
 // AWS::EC2::EIP.PublicIp/AllocationId: the caller can name a specific address with Address + PublicIpv4Pool or TransferAddress; not measured on AWS
 // AWS::EC2::EgressOnlyInternetGateway.Id: the caller supplies only VpcId, which may act as a key; not measured on AWS
 // AWS::EC2::TransitGatewayAttachment.Id: (TransitGatewayId, VpcId) is unique; not measured on AWS
@@ -7239,11 +7239,17 @@ fn service_issued_primary_identifiers() -> &'static [(&'static str, &'static str
         ("AWS::EC2::InternetGateway", "InternetGatewayId"),
         // Caller supplies VpcId and tags; a VPC holds many route tables, so these are not a key; not measured on AWS
         ("AWS::EC2::RouteTable", "RouteTableId"),
-        // Caller supplies options (ASN, flags), description, tags; none is unique or forms a key; not measured on AWS
+        // Caller supplies options (ASN, flags), description, tags,
+        // AssociationDefaultRouteTableId, PropagationDefaultRouteTableId and
+        // TransitGatewayCidrBlocks. None is believed to be a key that makes
+        // create return an existing resource; not measured on AWS.
         ("AWS::EC2::TransitGateway", "Id"),
         // Caller supplies operating regions, tier, description, tags; none identifies an IPAM, and a second is stopped by a quota rather than a key; not measured on AWS
         ("AWS::EC2::IPAM", "IpamId"),
-        // Caller supplies scope, address family, locale, source pool, tags; a scope holds many pools with the same settings, so these are not a key; not measured on AWS
+        // Caller supplies scope, address family, locale, source pool, tags,
+        // SourceResource and ProvisionedCidrs. A scope can hold many pools with
+        // the same settings. None is believed to be a key that makes create
+        // return an existing resource; not measured on AWS.
         ("AWS::EC2::IPAMPool", "IpamPoolId"),
         // Caller supplies key spec/usage, policy, description, tags; none is unique or forms a key; not measured on AWS
         ("AWS::KMS::Key", "KeyId"),

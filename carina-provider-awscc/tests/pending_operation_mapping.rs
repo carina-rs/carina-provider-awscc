@@ -2895,7 +2895,7 @@ async fn poll_expired_token_with_identifier_and_not_found_leaves_no_resource() {
 }
 
 #[tokio::test]
-async fn resume_expired_token_without_identifier_leaves_no_resource() {
+async fn resume_expired_token_without_identifier_preserves_pending_token() {
     let (provider, service) = provider_with_script([(
         "GetResourceRequestStatus",
         vec![Reply::Error {
@@ -2910,11 +2910,16 @@ async fn resume_expired_token_without_identifier_leaves_no_resource() {
     let failure = provider
         .resume_create(request)
         .await
-        .expect_err("an expired request with no identifier leaves no resource");
+        .expect_err("an unknown request with no identifier remains in flight");
 
-    let ResumeFailureKind::NoResource(error) = failure.into_kind() else {
-        panic!("expired token without an identifier must leave no resource");
+    let ResumeFailureKind::InFlight { pending, error } = failure.into_kind() else {
+        panic!("expired token without an identifier must remain in flight");
     };
+    assert_eq!(
+        pending.token().expose_for_provider_call(),
+        serde_json::to_string(&token).expect("serialize expected create continuation")
+    );
+    assert_eq!(pending.identifier(), None);
     assert_eq!(error.variant_name(), "api_error");
     assert_eq!(
         error
@@ -2926,6 +2931,36 @@ async fn resume_expired_token_without_identifier_leaves_no_resource() {
         "Cloud Control request token is no longer known"
     );
     assert_eq!(service.calls("GetResource"), 0);
+}
+
+#[tokio::test]
+async fn poll_expired_token_without_identifier_preserves_pending_token() {
+    let (provider, service) = provider_with_script([(
+        "GetResourceRequestStatus",
+        vec![Reply::Error {
+            status: 400,
+            code: "RequestTokenNotFoundException",
+            message: "request token expired",
+        }],
+    )])
+    .await;
+    let resource = common::normalize_resource(vpc_resource()).await;
+    let token = in_flight_create_token(None);
+    let step = poll_test_create(&provider, resource.as_resource(), token.clone())
+        .await
+        .expect("an unknown request with no identifier remains pending");
+
+    let TestCreateStep::Pending {
+        token: next_token,
+        poll_after_secs,
+        issued: None,
+    } = step
+    else {
+        panic!("expired token without an identifier must remain unissued and pending");
+    };
+    assert_eq!(next_token, token);
+    assert_eq!(poll_after_secs, 5);
+    assert_eq!(service.actions(), ["GetResourceRequestStatus"]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -3673,7 +3708,7 @@ async fn cancel_complete_without_identifier_is_not_created_without_reissue() {
         ),
         (
             "GetResourceRequestStatus",
-            vec![status_reply("CANCEL_COMPLETE", None, Some("User canceled"))],
+            vec![status_reply("CANCEL_COMPLETE", None, Some("Throttling"))],
         ),
     ])
     .await;
@@ -3687,7 +3722,7 @@ async fn cancel_complete_without_identifier_is_not_created_without_reissue() {
 
     let failure = poll_test_create(&provider, resource.as_resource(), token)
         .await
-        .expect_err("a deliberately canceled create must not be re-issued");
+        .expect_err("a canceled create must not be re-issued even with a retryable message");
     let TestCreateVerdict::NotCreated(error) = failure else {
         panic!("terminal CANCEL_COMPLETE without an identifier must leave no resource");
     };
@@ -3696,7 +3731,7 @@ async fn cancel_complete_without_identifier_is_not_created_without_reissue() {
             .clone()
             .into_host_for_test()
             .to_string()
-            .contains("User canceled")
+            .contains("Throttling")
     );
     assert_eq!(service.calls("CreateResource"), 1);
 }

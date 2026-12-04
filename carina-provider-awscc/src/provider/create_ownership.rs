@@ -8,7 +8,7 @@ use carina_core::provider_text::{ProviderText, Retryability};
 use carina_core::resource::{AbsoluteBindingAddress, NoPlaceholder, Resource};
 
 use super::AwsccProvider;
-use super::cloudcontrol::{NotIssuedCreate, TerminallyFailedCreate};
+use super::cloudcontrol::{NotAppliedCreate, NotIssuedCreate, TerminallyFailedCreate};
 use super::error_helpers::{CloudControlOperationFailure, CreateOwnershipConflict};
 use super::operations::{
     cloudcontrol_create_failure, create_max_attempts, create_retry_delay, handler_failure_retryable,
@@ -92,9 +92,8 @@ struct FailureDetails {
 
 #[derive(Debug)]
 enum FailureClass {
-    // Keep only the identifier for remediation.
     PreExisting {
-        identifier: Option<AppliedIdentifier>,
+        failure: TerminallyFailedCreate,
     },
     Other {
         failure: TerminallyFailedCreate,
@@ -116,9 +115,10 @@ impl ClassifiedCreateFailure {
         let FailureClass::Other { failure, .. } = &self.class else {
             return None;
         };
-        (failure
-            .identifier()
-            .is_none_or(|id| AppliedIdentifier::new(id).is_err())
+        (matches!(failure.status(), OperationStatus::Failed)
+            && failure
+                .identifier()
+                .is_none_or(|id| AppliedIdentifier::new(id).is_err())
             && handler_failure_retryable(&self.details.message)
             && failure.attempt() < create_max_attempts(config))
         .then(|| {
@@ -153,11 +153,7 @@ impl ClassifiedCreateFailure {
             .as_ref()
             .is_some_and(|code| code.as_str() == "AlreadyExists")
         {
-            FailureClass::PreExisting {
-                identifier: failure
-                    .identifier()
-                    .and_then(|id| AppliedIdentifier::new(id).ok()),
-            }
+            FailureClass::PreExisting { failure }
         } else if matches!(details.status, OperationStatus::CancelComplete) {
             FailureClass::Other {
                 failure,
@@ -312,7 +308,7 @@ pub(crate) enum CreateOwnershipDecision {
 }
 
 pub(crate) enum FailedCreateDecision {
-    NoResource(ProviderError),
+    NoResource(NotAppliedCreate),
     Record {
         identifier: RecordableCreateIdentifier,
         observation: Observation,
@@ -338,25 +334,25 @@ impl AwsccProvider {
         fallback: Option<AppliedIdentifier>,
     ) -> FailedCreateDecision {
         let ClassifiedCreateFailure { class, details } = classified;
-        let (failure, policy) =
-            match class {
-                FailureClass::PreExisting { identifier } => {
-                    // AWS::EC2::Subnet create, measured with carina 0.15.0 / awscc
-                    // 0.11.1 in ap-northeast-1, 2026-12-03: FAILED/AlreadyExists,
-                    // no Identifier, "The CIDR '10.0.1.0/25' conflicts with another
-                    // subnet". No resource matched the request's identity, so
-                    // removal/import advice requires an event or issued identifier.
-                    let conflict = identifier.or(fallback).map(|identifier| {
-                        CreateOwnershipConflict::AlreadyExists {
-                            identifier: identifier.as_str().to_string(),
-                        }
+        let (failure, policy) = match class {
+            FailureClass::PreExisting { failure } => {
+                // AWS::EC2::Subnet create, measured with carina 0.15.0 / awscc
+                // 0.11.1 in ap-northeast-1, 2026-12-03: FAILED/AlreadyExists,
+                // no Identifier, "The CIDR '10.0.1.0/25' conflicts with another
+                // subnet". No resource matched the request's identity, so
+                // removal/import advice requires an event or issued identifier.
+                let conflict = failure
+                    .identifier()
+                    .and_then(|id| AppliedIdentifier::new(id).ok())
+                    .or(fallback)
+                    .map(|identifier| CreateOwnershipConflict::AlreadyExists {
+                        identifier: identifier.as_str().to_string(),
                     });
-                    return FailedCreateDecision::NoResource(
-                        FailureError::Terminal(details).finish(&resource.id, false, conflict),
-                    );
-                }
-                FailureClass::Other { failure, policy } => (failure, policy),
-            };
+                let error = FailureError::Terminal(details).finish(&resource.id, false, conflict);
+                return FailedCreateDecision::NoResource(failure.into_not_applied(error));
+            }
+            FailureClass::Other { failure, policy } => (failure, policy),
+        };
         let identifier = failure
             .identifier()
             .and_then(|id| AppliedIdentifier::new(id).ok())
@@ -379,7 +375,7 @@ impl AwsccProvider {
                 record,
             ) {
                 CreateOwnershipDecision::NoResource(error) => {
-                    FailedCreateDecision::NoResource(error)
+                    FailedCreateDecision::NoResource(failure.into_not_applied(error))
                 }
                 CreateOwnershipDecision::Record { identifier, error } => {
                     FailedCreateDecision::Record {
@@ -390,11 +386,8 @@ impl AwsccProvider {
                 }
             };
         }
-        FailedCreateDecision::NoResource(FailureError::Terminal(details).finish(
-            &resource.id,
-            false,
-            None,
-        ))
+        let error = FailureError::Terminal(details).finish(&resource.id, false, None);
+        FailedCreateDecision::NoResource(failure.into_not_applied(error))
     }
 
     pub(crate) async fn decide_unknown_create(
@@ -545,36 +538,38 @@ mod tests {
 
     #[test]
     fn only_allow_listed_types_supply_ownership_evidence() {
-        for (name, expected) in [
-            ("ec2.Vpc", true),
-            ("ec2.InternetGateway", true),
-            ("ec2.RouteTable", true),
-            ("ec2.TransitGateway", true),
-            ("ec2.Ipam", true),
-            ("ec2.IpamPool", true),
-            ("kms.Key", true),
-            ("ec2.VpnGateway", false),
-            ("ec2.SubnetRouteTableAssociation", false),
-            ("ec2.VpcPeeringConnection", false),
-            ("elasticloadbalancingv2.LoadBalancer", false),
-            ("elasticloadbalancingv2.TargetGroup", false),
-            ("elasticloadbalancingv2.Listener", false),
-            ("sns.Subscription", false),
-            ("cloudfront.OriginAccessControl", false),
-            ("cloudfront.ResponseHeadersPolicy", false),
-            ("iam.Role", false),
-            ("iam.RolePolicy", false),
-            ("sns.Topic", false),
-            ("ec2.Route", false),
-            ("ec2.VpcGatewayAttachment", false),
-            ("sso.PermissionSet", false),
-            ("budgets.Budget", false),
-            ("ec2.SecurityGroup", false),
-            ("ec2.SecurityGroupIngress", false),
-            ("ec2.SecurityGroupEgress", false),
-        ] {
-            let config = crate::schemas::generated::get_config_by_type(name).unwrap();
-            assert_eq!(evidence_for(config).is_some(), expected, "{name}");
+        let expected = std::collections::BTreeSet::from([
+            ("AWS::EC2::VPC", "VpcId"),
+            ("AWS::EC2::InternetGateway", "InternetGatewayId"),
+            ("AWS::EC2::RouteTable", "RouteTableId"),
+            ("AWS::EC2::TransitGateway", "Id"),
+            ("AWS::EC2::IPAM", "IpamId"),
+            ("AWS::EC2::IPAMPool", "IpamPoolId"),
+            ("AWS::KMS::Key", "KeyId"),
+        ]);
+        let mut actual = std::collections::BTreeSet::new();
+        for config in crate::schemas::generated::configs() {
+            assert_eq!(
+                evidence_for(config).is_some(),
+                expected
+                    .iter()
+                    .any(|(name, _)| *name == config.aws_type_name),
+                "{}",
+                config.aws_type_name,
+            );
+            for attr in config.primary_identifier {
+                let component = (config.aws_type_name, attr.provider_name);
+                let origin = if expected.contains(&component) {
+                    IdentifierOrigin::ServiceIssued
+                } else {
+                    IdentifierOrigin::CallerDetermined
+                };
+                assert_eq!(attr.origin, origin, "{component:?}");
+                if attr.origin == IdentifierOrigin::ServiceIssued {
+                    actual.insert(component);
+                }
+            }
         }
+        assert_eq!(actual, expected);
     }
 }

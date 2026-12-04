@@ -840,20 +840,9 @@ impl AwsccProvider {
             None => return Ok(ReadOutcome::not_found(id.clone())),
         };
 
-        self.read_resource_properties(id, identifier, config, &props)
-            .await
-    }
-
-    pub(super) async fn read_resource_properties(
-        &self,
-        id: &ResourceId,
-        identifier: &AppliedIdentifier,
-        config: &AwsccSchemaConfig,
-        props: &serde_json::Value,
-    ) -> Result<ReadOutcome, ReadFailure> {
         let mut attributes = map_aws_props_to_attributes(
             &self.diagnostics,
-            props,
+            &props,
             config.schema.as_schema().attributes(),
             &id.resource_type,
             config.schema.as_schema().defs(),
@@ -872,7 +861,7 @@ impl AwsccProvider {
         }
 
         // Handle special cases
-        self.read_special_attributes(&id.resource_type, props, &mut attributes);
+        self.read_special_attributes(&id.resource_type, &props, &mut attributes);
 
         // Synthesize attributes the Cloud Control read does not return
         // (e.g. cloudfront.Distribution.arn). Reads STS once, then caches.
@@ -1342,9 +1331,7 @@ impl AwsccProvider {
                 let Some(identifier) = token.identifier().and_then(|identifier| {
                     applied_identifier(&resource.id, "create", identifier.to_string()).ok()
                 }) else {
-                    return Err(
-                        attempt.not_created(NotAppliedCreate::terminal(token_error.into_error()))
-                    );
+                    return attempt.pending(token.into(), POLL_AFTER_SECS);
                 };
                 attempt.issued(identifier)
             }
@@ -1384,11 +1371,7 @@ impl AwsccProvider {
         });
         let (issued, read_identifier) = match poll {
             CcOperationPoll::Unissued(attempt) => {
-                let Some(identifier) = status_identifier.or_else(|| {
-                    token.identifier().and_then(|identifier| {
-                        applied_identifier(&resource.id, "create", identifier.to_string()).ok()
-                    })
-                }) else {
+                let Some(identifier) = status_identifier else {
                     let error = ProviderError::api_error(
                         "Cloud Control reported create success without an identifier",
                     )
@@ -1438,11 +1421,9 @@ impl AwsccProvider {
             .decide_failed_create(resource, config, failure, fallback)
             .await
         {
-            FailedCreateDecision::NoResource(error) => Err(match poll {
-                CcOperationPoll::Unissued(attempt) => {
-                    attempt.not_created(NotAppliedCreate::terminal(error))
-                }
-                CcOperationPoll::Issued(issued) => issued.no_resource(error),
+            FailedCreateDecision::NoResource(failure) => Err(match poll {
+                CcOperationPoll::Unissued(attempt) => attempt.not_created(failure),
+                CcOperationPoll::Issued(issued) => issued.no_resource(failure.into_error()),
             }),
             FailedCreateDecision::Record {
                 identifier,
@@ -1549,7 +1530,7 @@ impl AwsccProvider {
             ReadBackObservation::Found(attributes) => attributes,
             ReadBackObservation::Incomplete(completion) => return completion,
         };
-        match canonicalize_identifier(config, &resource.id, &attributes) {
+        match canonicalize_identifier_from_read(config, &resource.id, &attributes) {
             Ok(Some(identifier)) => CreateCompletion::Success {
                 identifier,
                 attributes,
@@ -1896,9 +1877,7 @@ impl AwsccProvider {
                 let Some(identifier) = token.identifier().and_then(|identifier| {
                     applied_identifier(&resource.id, "create", identifier.to_string()).ok()
                 }) else {
-                    return Err(
-                        attempt.not_created(NotAppliedCreate::terminal(token_error.into_error()))
-                    );
+                    return Err(attempt.preserve(token.into(), token_error.into_error()));
                 };
                 attempt.issued(identifier)
             }
@@ -1938,11 +1917,7 @@ impl AwsccProvider {
         });
         let (resumed, read_identifier) = match resume {
             CcOperationResume::Unissued(attempt) => {
-                let Some(identifier) = status_identifier.or_else(|| {
-                    token.identifier().and_then(|identifier| {
-                        applied_identifier(&resource.id, "create", identifier.to_string()).ok()
-                    })
-                }) else {
+                let Some(identifier) = status_identifier else {
                     let error = ProviderError::api_error(
                         "Cloud Control reported create success without an identifier",
                     )
@@ -1998,11 +1973,9 @@ impl AwsccProvider {
             .decide_failed_create(resource, config, failure, fallback)
             .await
         {
-            FailedCreateDecision::NoResource(error) => Err(match resume {
-                CcOperationResume::Unissued(attempt) => {
-                    attempt.not_created(NotAppliedCreate::terminal(error))
-                }
-                CcOperationResume::Issued(resumed) => resumed.no_resource(error),
+            FailedCreateDecision::NoResource(failure) => Err(match resume {
+                CcOperationResume::Unissued(attempt) => attempt.not_created(failure),
+                CcOperationResume::Issued(resumed) => resumed.no_resource(failure.into_error()),
             }),
             FailedCreateDecision::Record {
                 identifier,
@@ -3029,7 +3002,7 @@ fn create_read_back_values(
         .collect()
 }
 
-pub(super) fn canonicalize_identifier(
+fn canonicalize_identifier_from_read(
     config: &AwsccSchemaConfig,
     id: &ResourceId,
     attributes: &BTreeMap<String, Value>,
@@ -3636,7 +3609,7 @@ mod tests {
     }
 
     #[test]
-    fn canonicalize_identifier_joins_composite_segments() {
+    fn canonicalize_identifier_from_read_joins_composite_segments() {
         let config = web_acl_association_config();
         let state = web_acl_association_state([
             (
@@ -3646,7 +3619,7 @@ mod tests {
             ("web_acl_arn", test_string(WEB_ACL_ASSOCIATION_WEB_ACL_ARN)),
         ]);
 
-        let identifier = canonicalize_identifier(&config, &state.id, &state.attributes)
+        let identifier = canonicalize_identifier_from_read(&config, &state.id, &state.attributes)
             .expect("canonicalization should succeed")
             .expect("both primary identifier attributes are present");
         assert_eq!(
@@ -3659,7 +3632,7 @@ mod tests {
     }
 
     #[test]
-    fn canonicalize_identifier_returns_none_for_incomplete_composite_identifier() {
+    fn canonicalize_identifier_from_read_returns_none_for_incomplete_composite_identifier() {
         let config = web_acl_association_config();
         let missing_segment = web_acl_association_state([(
             "resource_arn",
@@ -3677,12 +3650,16 @@ mod tests {
         ]);
 
         assert!(
-            canonicalize_identifier(&config, &missing_segment.id, &missing_segment.attributes,)
-                .expect("missing primary identifier attributes are not provider errors")
-                .is_none()
+            canonicalize_identifier_from_read(
+                &config,
+                &missing_segment.id,
+                &missing_segment.attributes,
+            )
+            .expect("missing primary identifier attributes are not provider errors")
+            .is_none()
         );
         assert!(
-            canonicalize_identifier(
+            canonicalize_identifier_from_read(
                 &config,
                 &unresolved_segment.id,
                 &unresolved_segment.attributes,
@@ -3693,12 +3670,12 @@ mod tests {
     }
 
     #[test]
-    fn canonicalize_identifier_rejects_empty_canonical_identifier() {
+    fn canonicalize_identifier_from_read_rejects_empty_canonical_identifier() {
         let mut config = web_acl_association_config();
         config.primary_identifier = &[];
         let state = web_acl_association_state([]);
 
-        let error = canonicalize_identifier(&config, &state.id, &state.attributes)
+        let error = canonicalize_identifier_from_read(&config, &state.id, &state.attributes)
             .expect_err("an empty canonical identifier must be a provider error");
 
         assert!(

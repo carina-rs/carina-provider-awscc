@@ -125,9 +125,9 @@ RouteTable.RouteTableId, TransitGateway.Id, IPAM.IpamId, IPAMPool.IpamPoolId and
 KMS Key.KeyId. Review the caller inputs for keys, unique tuples and other ways a
 create could match an existing resource. VPNGateway is excluded because
 CreateVpnGateway may return an existing unattached gateway with identical
-parameters. CODEGEN.md lists the retained and removed types with their structural
-reasons and measurement limits. The codegen test requires every entry to name a
-cached read-only primaryIdentifier component.
+parameters. CODEGEN.md lists the allow-listed types and types excluded from the
+allow-list, with their structural reasons and measurement limits. The codegen test
+requires every entry to name a cached read-only primaryIdentifier component.
 
 AlreadyExists is class A for FAILED and CANCEL_COMPLETE on every attempt: no
 read, no recording and no resend. Preserve its code and status message. Offer
@@ -140,13 +140,18 @@ reads leave no resource and explain removal or import; not found leaves the plai
 failure. The three ownership remediations are never transient. A plain failure
 keeps its existing retryability.
 
-For other failures without an identifier, a retryable message may schedule a fresh
-token while attempts remain; otherwise leave no resource. Never keep a terminal
+For other FAILED outcomes without an identifier, a retryable message may schedule
+a fresh token while attempts remain; otherwise leave no resource. CANCEL_COMPLETE
+never resends, even with a retryable message. Never keep a terminal
 request in flight. An expired token completes a found read only with W1; not found
 leaves no resource and a read error remains pending. Poll, resume, expired-token
 recovery and issued send failure share one ownership decision. An issued handle cannot
 carry a not-issued token. Recording adapters require RecordableCreateIdentifier,
 constructed only from SUCCESS, a read-back continuation, or that decision with W1.
+
+| Outcome | Result |
+| --- | --- |
+| Expired token, no identifier | Stays pending (poll) / preserved (resume), unchanged from main. |
 
 ## Adding a Resource: Required Tests
 

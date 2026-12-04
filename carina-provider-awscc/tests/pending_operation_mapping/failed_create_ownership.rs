@@ -706,7 +706,7 @@ async fn uncertain_without_identifier_exhausted(seam: Seam) {
 
 async fn cancel_complete_without_identifier(seam: Seam) {
     let resource = role_resource().await;
-    for (message, retries) in [(TERMINAL_MESSAGE, false), (RETRYABLE_MESSAGE, true)] {
+    for message in [TERMINAL_MESSAGE, RETRYABLE_MESSAGE] {
         let (provider, service) = provider_with_script([
             (
                 "CreateResource",
@@ -725,15 +725,10 @@ async fn cancel_complete_without_identifier(seam: Seam) {
         .await;
         let token = start_create(&provider, &resource).await;
         let result = seam.step(&provider, &resource, token).await;
-        if retries {
-            let (scheduled, _) = expect_create_pending(result.unwrap());
-            assert!(matches!(
-                scheduled,
-                CcCreateToken::Operation(CcCreateOperation::NotIssued(_))
-            ));
-        } else {
-            assert_verdict(&result, false, ReadResult::NotFound, ROLE_NAME);
-        }
+        assert!(
+            matches!(result, Err(TestCreateVerdict::NotCreated(_))),
+            "{result:?}"
+        );
         assert_eq!(service.calls("GetResource"), 0);
         assert_eq!(service.calls("CreateResource"), 1);
     }
@@ -927,8 +922,8 @@ both_seams!(
     uncertain_without_identifier_exhausted
 );
 both_seams!(
-    poll_cancel_complete_without_identifier_follows_retry_budget,
-    resume_cancel_complete_without_identifier_follows_retry_budget,
+    poll_cancel_complete_without_identifier_is_not_created_without_reissue,
+    resume_cancel_complete_without_identifier_is_not_created_without_reissue,
     cancel_complete_without_identifier
 );
 both_seams!(
@@ -1041,36 +1036,44 @@ fn assert_plain_create_failure(error: &ProviderError, message: &str, retryabilit
     );
 }
 
-fn assert_verdict(result: &StepResult, records: bool, read: ReadResult, identifier: &str) {
-    if records {
-        let Err(TestCreateVerdict::IdentifierReported {
-            identifier: actual,
-            observation,
-            error,
-        }) = result
-        else {
-            panic!("expected recorded failure: {result:?}");
-        };
-        assert_eq!(actual.as_str(), identifier);
-        assert_eq!(error.retryability(), Retryability::Unclassified);
-        assert!(matches!(
-            (read, observation.as_ref()),
-            (
-                ReadResult::Found,
-                Observation::Read(ReadOutcome::Found { .. })
-            ) | (
-                ReadResult::NotFound,
-                Observation::Read(ReadOutcome::NotFound { .. })
-            ) | (ReadResult::Error, Observation::ReadFailed(_))
-        ));
-    } else {
-        assert!(
-            matches!(
-                result,
-                Err(TestCreateVerdict::NotCreated(_) | TestCreateVerdict::NoResource(_))
-            ),
-            "{result:?}"
-        );
+#[derive(Clone, Copy, Debug)]
+enum ExpectedVerdict {
+    IdentifierReported,
+    NotCreated,
+    NoResource,
+}
+
+fn assert_verdict(
+    result: &StepResult,
+    expected: ExpectedVerdict,
+    read: ReadResult,
+    identifier: &str,
+) {
+    match (expected, result) {
+        (
+            ExpectedVerdict::IdentifierReported,
+            Err(TestCreateVerdict::IdentifierReported {
+                identifier: actual,
+                observation,
+                error,
+            }),
+        ) => {
+            assert_eq!(actual.as_str(), identifier);
+            assert_eq!(error.retryability(), Retryability::Unclassified);
+            assert!(matches!(
+                (read, observation.as_ref()),
+                (
+                    ReadResult::Found,
+                    Observation::Read(ReadOutcome::Found { .. })
+                ) | (
+                    ReadResult::NotFound,
+                    Observation::Read(ReadOutcome::NotFound { .. })
+                ) | (ReadResult::Error, Observation::ReadFailed(_))
+            ));
+        }
+        (ExpectedVerdict::NotCreated, Err(TestCreateVerdict::NotCreated(_)))
+        | (ExpectedVerdict::NoResource, Err(TestCreateVerdict::NoResource(_))) => {}
+        _ => panic!("expected {expected:?}: {result:?}"),
     }
 }
 
@@ -1154,7 +1157,13 @@ async fn ownership_decision_table(seam: Seam) {
         Fixture::Topic,
     ] {
         let resource = fixture.resource().await;
-        for source in IDENTIFIER_SOURCES {
+        for (source, unrecorded) in [
+            (IdentifierSource::FailedEvent, ExpectedVerdict::NotCreated),
+            (
+                IdentifierSource::EarlierProgress,
+                ExpectedVerdict::NoResource,
+            ),
+        ] {
             let cases = [("FAILED", Some("AlreadyExists"), 'A')]
                 .into_iter()
                 .chain(REFUSED_CODES.map(|code| ("FAILED", Some(code), 'B')))
@@ -1196,10 +1205,12 @@ async fn ownership_decision_table(seam: Seam) {
                     let records = class != 'A'
                         && fixture.w1()
                         && (class == 'C' || !matches!(read, ReadResult::NotFound));
-                    assert_verdict(&result, records, read, identifier);
-                    if !records {
-                        assert_no_resource_source(&result, source);
-                    }
+                    let expected = if records {
+                        ExpectedVerdict::IdentifierReported
+                    } else {
+                        unrecorded
+                    };
+                    assert_verdict(&result, expected, read, identifier);
                     let error = terminal_error(&result);
                     let bound = error.clone().into_host_for_test();
                     assert_eq!(
@@ -1278,8 +1289,8 @@ async fn unowned_throttled_create_preserves_remediation_without_host_retry(seam:
 }
 
 both_seams!(
-    poll_unowned_throttled_create_is_not_retryable,
-    resume_unowned_throttled_create_is_not_retryable,
+    poll_unowned_throttled_create_is_transient_only_when_not_found,
+    resume_unowned_throttled_create_is_transient_only_when_not_found,
     unowned_throttled_create_preserves_remediation_without_host_retry
 );
 
@@ -1315,9 +1326,19 @@ async fn expired_token_ownership_table(seam: Seam) {
                 ReadResult::Error => {
                     expect_create_pending(result.expect("read error remains pending"));
                 }
-                ReadResult::NotFound => assert_verdict(&result, false, read, fixture.identifier()),
+                ReadResult::NotFound => assert_verdict(
+                    &result,
+                    ExpectedVerdict::NoResource,
+                    read,
+                    fixture.identifier(),
+                ),
                 ReadResult::Found if !fixture.w1() => {
-                    assert_verdict(&result, false, read, fixture.identifier());
+                    assert_verdict(
+                        &result,
+                        ExpectedVerdict::NoResource,
+                        read,
+                        fixture.identifier(),
+                    );
                     let error = terminal_error(&result).clone().into_host_for_test();
                     let text = error.to_string();
                     assert!(text.contains(&format!("identifier `{}` exists, but this create has no evidence of having created it", fixture.identifier())), "{text}");
@@ -1346,11 +1367,11 @@ both_seams!(
 );
 
 async fn issued_send_failure_requires_ownership_evidence(seam: Seam) {
-    for fixture in [
-        Fixture::Vpc,
-        Fixture::Role,
-        Fixture::GeneratedRoleName,
-        Fixture::Topic,
+    for (fixture, expected) in [
+        (Fixture::Vpc, ExpectedVerdict::IdentifierReported),
+        (Fixture::Role, ExpectedVerdict::NoResource),
+        (Fixture::GeneratedRoleName, ExpectedVerdict::NoResource),
+        (Fixture::Topic, ExpectedVerdict::NoResource),
     ] {
         let resource = fixture.resource().await;
         for read in [ReadResult::Found, ReadResult::NotFound, ReadResult::Error] {
@@ -1391,7 +1412,7 @@ async fn issued_send_failure_requires_ownership_evidence(seam: Seam) {
                         .await
                 }
             };
-            assert_verdict(&result, fixture.w1(), read, fixture.identifier());
+            assert_verdict(&result, expected, read, fixture.identifier());
             if !fixture.w1() {
                 assert_unowned_read_failure(terminal_error(&result), fixture.identifier(), read);
             }
@@ -1440,7 +1461,12 @@ async fn pre_send_retry_does_not_turn_first_already_exists_into_uncertain(seam: 
         expect_create_pending(seam.step(&provider, &resource, token).await.unwrap());
     assert_eq!(accepted.attempt(), 1);
     let result = seam.step(&provider, &resource, accepted).await;
-    assert_verdict(&result, false, ReadResult::NotFound, ROLE_NAME);
+    assert_verdict(
+        &result,
+        ExpectedVerdict::NoResource,
+        ReadResult::NotFound,
+        ROLE_NAME,
+    );
     assert_eq!(
         service.actions(),
         [
@@ -1461,7 +1487,13 @@ both_seams!(
 async fn already_exists_after_resend_ownership_table(seam: Seam) {
     for fixture in [Fixture::Vpc, Fixture::Role, Fixture::Topic] {
         let resource = fixture.resource().await;
-        for source in IDENTIFIER_SOURCES {
+        for (source, expected) in [
+            (IdentifierSource::FailedEvent, ExpectedVerdict::NotCreated),
+            (
+                IdentifierSource::EarlierProgress,
+                ExpectedVerdict::NoResource,
+            ),
+        ] {
             let identifier = fixture.identifier();
             let (provider, service) = provider_with_script([
                 (
@@ -1494,8 +1526,7 @@ async fn already_exists_after_resend_ownership_table(seam: Seam) {
             let (accepted, _) =
                 expect_create_pending(seam.step(&provider, &resource, scheduled).await.unwrap());
             let result = seam.step(&provider, &resource, accepted).await;
-            assert_verdict(&result, false, ReadResult::Found, identifier);
-            assert_no_resource_source(&result, source);
+            assert_verdict(&result, expected, ReadResult::Found, identifier);
             assert_already_exists(terminal_error(&result), identifier);
             assert_eq!(
                 terminal_error(&result)
@@ -1646,7 +1677,7 @@ both_seams!(
     issued_handle_with_not_issued_token_has_no_recording_path
 );
 
-async fn expired_token_without_identifier_leaves_no_resource(seam: Seam) {
+async fn expired_token_without_identifier_preserves_pending_token(seam: Seam) {
     for fixture in [Fixture::Vpc, Fixture::Role] {
         let resource = fixture.resource().await;
         let (provider, service) = provider_with_script([
@@ -1665,16 +1696,38 @@ async fn expired_token_without_identifier_leaves_no_resource(seam: Seam) {
         ])
         .await;
         let token = start_create(&provider, &resource).await;
-        let result = seam.step(&provider, &resource, token).await;
-        assert!(
-            matches!(result, Err(TestCreateVerdict::NotCreated(_))),
-            "{result:?}"
-        );
+        let result = seam.step(&provider, &resource, token.clone()).await;
+        match (seam, result) {
+            (
+                Seam::Poll,
+                Ok(TestCreateStep::Pending {
+                    token: next_token,
+                    issued: None,
+                    poll_after_secs,
+                }),
+            ) => {
+                assert_eq!(next_token, token.with_poll_after_secs(5));
+                assert_eq!(poll_after_secs, 5);
+            }
+            (
+                Seam::Resume,
+                Err(TestCreateVerdict::InFlight {
+                    token: next_token,
+                    identifier: None,
+                    ..
+                }),
+            ) => {
+                assert_eq!(next_token, token);
+            }
+            (_, result) => {
+                panic!("expired token without an identifier must stay pending: {result:?}")
+            }
+        }
         assert_eq!(service.calls("GetResource"), 0);
     }
 }
 both_seams!(
-    poll_expired_token_without_identifier_leaves_no_resource,
-    resume_expired_token_without_identifier_leaves_no_resource,
-    expired_token_without_identifier_leaves_no_resource
+    poll_expired_token_without_identifier_preserves_pending_token,
+    resume_expired_token_without_identifier_preserves_pending_token,
+    expired_token_without_identifier_preserves_pending_token
 );

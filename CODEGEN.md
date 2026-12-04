@@ -65,18 +65,18 @@ The allow-list contains exactly seven components across seven types:
 | `AWS::EC2::VPC.VpcId` | CIDR/IPAM pool, tenancy, DNS flags, tags; any number of VPCs may share them. |
 | `AWS::EC2::InternetGateway.InternetGatewayId` | Only tags; none identifies a gateway. |
 | `AWS::EC2::RouteTable.RouteTableId` | VpcId and tags; a VPC holds many route tables. |
-| `AWS::EC2::TransitGateway.Id` | Options (ASN, flags), description, tags; none is unique. |
+| `AWS::EC2::TransitGateway.Id` | Options (ASN, flags), description, tags, AssociationDefaultRouteTableId, PropagationDefaultRouteTableId, TransitGatewayCidrBlocks. None is believed to be a key that makes create return an existing resource; not measured on AWS. |
 | `AWS::EC2::IPAM.IpamId` | Operating regions, tier, description, tags; nothing identifies an IPAM. A second IPAM is stopped by a quota, not by a key. |
-| `AWS::EC2::IPAMPool.IpamPoolId` | Scope, address family, locale, source pool, tags; a scope holds many pools with the same settings. |
+| `AWS::EC2::IPAMPool.IpamPoolId` | Scope, address family, locale, source pool, tags, SourceResource, ProvisionedCidrs; a scope can hold many pools with the same settings. None is believed to be a key that makes create return an existing resource; not measured on AWS. |
 | `AWS::KMS::Key.KeyId` | Key spec/usage, policy, description, tags; none is unique. |
 
-These 18 types were removed from the allow-list and are CallerDetermined:
+These 18 types are excluded from the allow-list and are CallerDetermined:
 
 | Identifier | Existing-resource match or insufficient evidence |
 | --- | --- |
 | `AWS::EC2::VPNGateway.VPNGatewayId` | CreateVpnGateway may return an existing unattached gateway with identical parameters. Settings that are not a key can still match an existing resource. |
-| `AWS::EC2::Subnet.SubnetId` | (VpcId, CidrBlock) is unique. Duplicate rejection rather than reuse is a behavior claim; first candidate to restore once measured. |
-| `AWS::EC2::NatGateway.NatGatewayId` | AllocationId can back only one NAT gateway; second candidate to restore once measured. |
+| `AWS::EC2::Subnet.SubnetId` | (VpcId, CidrBlock) is unique. Duplicate rejection rather than reuse is a behavior claim; first candidate to include once measured. |
+| `AWS::EC2::NatGateway.NatGatewayId` | AllocationId can back only one NAT gateway; second candidate to include once measured. |
 | `AWS::EC2::EIP.PublicIp` / `AllocationId` | Address + PublicIpv4Pool or TransferAddress can name a specific address. |
 | `AWS::EC2::EgressOnlyInternetGateway.Id` | The sole input VpcId may act as a key. |
 | `AWS::EC2::TransitGatewayAttachment.Id` | (TransitGatewayId, VpcId) is unique. |
@@ -129,12 +129,13 @@ phase, identifier and resource_type. These shapes and defaults equal main's.
 | Outcome | W1 | Observation and result |
 | --- | --- | --- |
 | Class A: AlreadyExists, including CANCEL_COMPLETE and any resend | Either | No read, no record, no resend. Preserve code and status message; ownership remediation requires an identifier from the event or issued handle. Without one, leave the plain failure with its existing retryability. |
-| Other failure, no identifier in the event or issued handle | Either | Retry if the message is retryable and attempts remain; otherwise no resource. Never preserve a terminal request as in flight. |
+| Other failure, no identifier in the event or issued handle | Either | Resend only for FAILED with a retryable message and attempts remaining; otherwise no resource. CANCEL_COMPLETE never resends. Never preserve a terminal request as in flight. |
 | Class B: refused, identifier known | Yes | Read: found records; not found leaves no resource; read error records the failed observation. |
 | Class C: uncertain, identifier known | Yes | Read and record every observation, including absence or a read failure. |
-| Other failure, identifier known | No | Read: found or read error leaves no resource with ownership remediation; not found leaves a plain failure. |
+| Other failure, identifier known | No | Read: found or read error leaves no resource with ownership remediation; not found leaves a plain failure. For a throttling-type message, NotFound is Transient: nothing exists, so the plain failure's classification applies. Main recorded this cell. |
 | Expired request token, identifier known | Yes | Found completes; not found leaves no resource; read error stays pending. |
 | Expired request token, identifier known | No | Found leaves no resource with ownership remediation; not found leaves no resource; read error stays pending. |
+| Expired token, no identifier | Either | Stays pending (poll) / preserved (resume), unchanged from main. |
 
 Class B covers InvalidRequest, NotFound, AccessDenied, InvalidCredentials,
 ServiceLimitExceeded, ResourceConflict, NotUpdatable and UnauthorizedTaggingOperation.

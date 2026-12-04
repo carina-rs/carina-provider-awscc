@@ -412,9 +412,15 @@ mod client_token {
                 poll_after_secs: self.request.poll_after_secs,
             }
         }
+
+        pub(crate) fn into_not_applied(self, error: ProviderError) -> NotAppliedCreate {
+            NotAppliedCreate(error)
+        }
     }
 
-    /// A create failure whose verdict leaves no resource in state.
+    /// A create failure backed by proof that no send was accepted
+    /// (`NotIssuedCreate`) or that an accepted create terminally failed
+    /// (`TerminallyFailedCreate`) and the ownership decision leaves no resource.
     #[derive(Debug)]
     #[doc(hidden)]
     pub struct NotAppliedCreate(ProviderError);
@@ -422,10 +428,6 @@ mod client_token {
     impl NotAppliedCreate {
         pub fn into_error(self) -> ProviderError {
             self.0
-        }
-
-        pub(crate) fn terminal(error: ProviderError) -> Self {
-            Self(error)
         }
 
         pub(crate) fn for_resource(self, id: carina_core::resource::ResourceId) -> Self {
