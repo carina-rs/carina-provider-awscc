@@ -405,7 +405,7 @@ mod client_token {
             self.request.identifier()
         }
 
-        pub(crate) fn retry_after_terminal_failure(&self) -> NotIssuedCreate {
+        pub(crate) fn retry_after_terminal_failure(self) -> NotIssuedCreate {
             NotIssuedCreate {
                 attempt: self.request.attempt + 1,
                 client_token: fresh_client_token(),

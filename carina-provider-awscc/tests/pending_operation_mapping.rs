@@ -2196,6 +2196,130 @@ async fn unconfirmed_create_pre_send_failure_from_resume_preserves_pending_token
 }
 
 #[tokio::test]
+async fn issued_resume_unconfirmed_repends_unchanged_token_without_aws_calls() {
+    let (provider, service) =
+        provider_with_script(std::iter::empty::<(&'static str, Vec<Reply>)>()).await;
+    let resource = common::normalize_resource(vpc_resource()).await;
+    let token = create_token(json!({
+        "phase": "unconfirmed",
+        "attempt": 2,
+        "resends": 7,
+        "client_token": TEST_CLIENT_TOKEN,
+        "poll_after_secs": 11,
+    }));
+    let issued_identifier = vpc_identifier();
+
+    let step = provider
+        .resume_create_step::<TestCreateAttempt>(
+            resource.as_resource(),
+            CcCreateResume::Issued(
+                TestIssuedCreate {
+                    identifier: issued_identifier.clone(),
+                },
+                token.clone(),
+            ),
+            PollRequest {
+                finality: PollFinality::Continue,
+            },
+        )
+        .await
+        .expect("an issued unconfirmed resume must only re-pend");
+
+    let TestCreateStep::Pending {
+        token: next_token,
+        poll_after_secs,
+        issued,
+    } = step
+    else {
+        panic!("an issued unconfirmed resume must remain pending");
+    };
+    assert_eq!(next_token, token);
+    assert_eq!(poll_after_secs, 11);
+    assert_eq!(issued, Some(issued_identifier));
+    assert_eq!(service.calls("CreateResource"), 0);
+    assert_eq!(service.calls("GetResource"), 0);
+    assert!(
+        service.actions().is_empty(),
+        "resume must send no AWS requests"
+    );
+}
+
+#[tokio::test]
+async fn issued_poll_unconfirmed_pre_send_failure_preserves_pending_token_for_vpc() {
+    assert_issued_poll_pre_send_failure_preserves_pending(vpc_resource(), vpc_identifier()).await;
+}
+
+#[tokio::test]
+async fn issued_poll_unconfirmed_pre_send_failure_preserves_pending_token_for_bucket() {
+    let resource = Resource::with_provider("awscc", "s3.Bucket", "pending", None)
+        .with_attribute("bucket_name", string("carina-unconfirmed-bucket"));
+    assert_issued_poll_pre_send_failure_preserves_pending(
+        resource,
+        common::applied_identifier("carina-unconfirmed-bucket"),
+    )
+    .await;
+}
+
+async fn assert_issued_poll_pre_send_failure_preserves_pending(
+    resource: Resource,
+    issued_identifier: AppliedIdentifier,
+) {
+    let (provider, service) = provider_with_script([("GetResource", vec![not_found()])]).await;
+    let resource = resource.with_attribute(
+        "tags",
+        Value::Concrete(ConcreteValue::Map(IndexMap::from([(
+            "env".to_string(),
+            bool_(true),
+        )]))),
+    );
+    let token = create_token(json!({
+        "phase": "unconfirmed",
+        "attempt": 2,
+        "resends": 7,
+        "client_token": TEST_CLIENT_TOKEN,
+        "poll_after_secs": 11,
+    }));
+
+    let failure = provider
+        .poll_create_step::<TestCreateAttempt>(
+            &resource,
+            CcCreatePoll::Issued(
+                TestIssuedCreate {
+                    identifier: issued_identifier.clone(),
+                },
+                token.clone(),
+            ),
+            PollRequest {
+                finality: PollFinality::Continue,
+            },
+        )
+        .await
+        .expect_err("invalid tags must fail the desired-state build before sending");
+
+    let TestCreateVerdict::InFlight {
+        token: preserved_token,
+        identifier,
+        error,
+    } = failure
+    else {
+        panic!("a desired-state build failure must preserve the pending row: {failure:?}");
+    };
+    assert_eq!(preserved_token, token);
+    assert_eq!(identifier, Some(issued_identifier));
+    assert_eq!(error.variant_name(), "invalid_input");
+    assert!(
+        error
+            .clone()
+            .into_host_for_test()
+            .to_string()
+            .contains("failed to encode `tags` attribute")
+    );
+    assert_eq!(service.calls("CreateResource"), 0);
+    assert_eq!(service.calls("GetResource"), 0);
+    assert!(service.actions().is_empty(), "no AWS request may be sent");
+}
+
+#[tokio::test]
 async fn issued_poll_unconfirmed_client_token_conflict_retries_with_same_token() {
     let (provider, service) =
         provider_with_script([("CreateResource", vec![client_token_conflict()])]).await;

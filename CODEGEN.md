@@ -120,7 +120,7 @@ composite identifier is classified separately.
 
 [create_ownership.rs](carina-provider-awscc/src/provider/create_ownership.rs)
 implements one ownership decision shared by poll, resume, expired-token recovery
-and issued send failure. There is no pre-create GetResource. No ownership fields
+and issued poll send errors. There is no pre-create GetResource. No ownership fields
 are persisted: not-issued tokens contain phase, attempt, client_token and
 poll_after_secs; unconfirmed tokens add resends; in-flight tokens contain phase,
 request, attempt, optional identifier and poll_after_secs. Read-back tokens contain
@@ -141,7 +141,10 @@ Class B covers InvalidRequest, NotFound, AccessDenied, InvalidCredentials,
 ServiceLimitExceeded, ResourceConflict, NotUpdatable and UnauthorizedTaggingOperation.
 Class C covers the remaining codes, absent/future codes and CANCEL_COMPLETE other
 than AlreadyExists. An issued handle with a not-issued token is rejected without
-sending or recording. An issued send failure uses the same ownership decision.
+sending or recording. An issued unconfirmed poll applies the ownership decision to
+errors returned by send_unconfirmed_create; desired-state build errors preserve the
+pending token. An issued unconfirmed resume only re-pends the unchanged token; the next poll
+sends the request.
 
 The three ownership errors name the identifier and are never transient:
 

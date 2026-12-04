@@ -108,25 +108,30 @@ pub(crate) struct ClassifiedCreateFailure {
 }
 
 impl ClassifiedCreateFailure {
+    #[expect(
+        clippy::result_large_err,
+        reason = "Return the terminal proof intact for the ownership decision."
+    )]
     pub(crate) fn retry_without_identifier(
-        &self,
+        self,
         config: &AwsccSchemaConfig,
-    ) -> Option<(NotIssuedCreate, u32)> {
-        let FailureClass::Other { failure, .. } = &self.class else {
-            return None;
-        };
-        (matches!(failure.status(), OperationStatus::Failed)
-            && failure
-                .identifier()
-                .is_none_or(|id| AppliedIdentifier::new(id).is_err())
-            && handler_failure_retryable(&self.details.message)
-            && failure.attempt() < create_max_attempts(config))
-        .then(|| {
-            (
-                failure.retry_after_terminal_failure(),
-                create_retry_delay(failure.attempt()),
-            )
-        })
+    ) -> Result<(NotIssuedCreate, u32), Self> {
+        match self {
+            Self {
+                class: FailureClass::Other { failure, .. },
+                details,
+            } if matches!(failure.status(), OperationStatus::Failed)
+                && failure
+                    .identifier()
+                    .is_none_or(|id| AppliedIdentifier::new(id).is_err())
+                && handler_failure_retryable(&details.message)
+                && failure.attempt() < create_max_attempts(config) =>
+            {
+                let poll_after_secs = create_retry_delay(failure.attempt());
+                Ok((failure.retry_after_terminal_failure(), poll_after_secs))
+            }
+            failure => Err(failure),
+        }
     }
 
     pub(crate) fn classify(
@@ -398,10 +403,12 @@ impl AwsccProvider {
         error: DeferredCreateError,
     ) -> UnknownCreateDecision {
         let read = match self.read_resource(&resource.id, &identifier).await {
+            Ok(ReadOutcome::NotFound { .. }) => {
+                return UnknownCreateDecision::NoResource(error.into_error());
+            }
             Ok(read) => read,
             Err(_) => return UnknownCreateDecision::Pending,
         };
-        let found = matches!(read, ReadOutcome::Found { .. });
         match self.decide_create_ownership(
             resource,
             config,
@@ -409,12 +416,8 @@ impl AwsccProvider {
                 identifier,
                 error: FailureError::Other(error),
             },
-            if found {
-                CreateExistence::Found
-            } else {
-                CreateExistence::NotFound
-            },
-            found,
+            CreateExistence::Found,
+            true,
         ) {
             CreateOwnershipDecision::NoResource(error) => UnknownCreateDecision::NoResource(error),
             CreateOwnershipDecision::Record { identifier, .. } => {

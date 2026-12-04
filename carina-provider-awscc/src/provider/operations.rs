@@ -1186,19 +1186,27 @@ impl AwsccProvider {
                 )
             }
             CcCreateOperation::Unconfirmed(token) => {
-                let pending = match self.create_desired_state(resource, config) {
-                    Ok(desired_state) => {
-                        self.send_unconfirmed_create(
-                            config.aws_type_name,
-                            desired_state,
-                            config.schema.as_schema().operation_config(),
-                            &token,
-                        )
-                        .await
+                let desired_state = match self.create_desired_state(resource, config) {
+                    Ok(desired_state) => desired_state,
+                    Err(error) => {
+                        let error = error.for_resource(resource.id.clone());
+                        return Err(match poll {
+                            CcOperationPoll::Unissued(attempt) => {
+                                attempt.preserve(token.into(), InFlightCreate::new(error))
+                            }
+                            CcOperationPoll::Issued(issued) => issued.preserve(token.into(), error),
+                        });
                     }
-                    Err(error) => Err(InFlightCreate::new(error)),
                 };
-                let pending = match pending {
+                let pending = match self
+                    .send_unconfirmed_create(
+                        config.aws_type_name,
+                        desired_state,
+                        config.schema.as_schema().operation_config(),
+                        &token,
+                    )
+                    .await
+                {
                     Ok(pending) => pending,
                     Err(failure) => {
                         let failure =
@@ -1404,14 +1412,14 @@ impl AwsccProvider {
         poll: CcOperationPoll<U, U::Issued>,
         failure: ClassifiedCreateFailure,
     ) -> Result<U::Step, U::Verdict> {
-        let poll = match poll {
+        let (poll, failure) = match poll {
             CcOperationPoll::Unissued(attempt) => match failure.retry_without_identifier(config) {
-                Some((token, poll_after_secs)) => {
+                Ok((token, poll_after_secs)) => {
                     return attempt.pending(token.into(), poll_after_secs);
                 }
-                None => CcOperationPoll::Unissued(attempt),
+                Err(failure) => (CcOperationPoll::Unissued(attempt), failure),
             },
-            issued => issued,
+            issued => (issued, failure),
         };
         let fallback = match &poll {
             CcOperationPoll::Unissued(_) => None,
@@ -1728,41 +1736,9 @@ impl AwsccProvider {
                         .await
                 }
                 CcOperationResume::Issued(resumed) => {
-                    let pending = match self.create_desired_state(resource, config) {
-                        Ok(desired_state) => {
-                            self.send_unconfirmed_create(
-                                config.aws_type_name,
-                                desired_state,
-                                config.schema.as_schema().operation_config(),
-                                &token,
-                            )
-                            .await
-                        }
-                        Err(error) => Err(InFlightCreate::new(error)),
-                    };
-                    match pending {
-                        Ok(pending) => {
-                            resumed.pending(pending.token.into(), pending.poll_after_secs)
-                        }
-                        Err(failure) => {
-                            let (decision, observation) = self
-                                .decide_issued_send_failure(
-                                    resource,
-                                    config,
-                                    resumed.identifier().clone(),
-                                    DeferredCreateError::provider(failure.into_error()),
-                                )
-                                .await;
-                            Err(match decision {
-                                CreateOwnershipDecision::NoResource(error) => {
-                                    resumed.no_resource(error)
-                                }
-                                CreateOwnershipDecision::Record { identifier, error } => {
-                                    resumed.identifier_reported(identifier, observation, error)
-                                }
-                            })
-                        }
-                    }
+                    let token = CcCreateToken::from(token);
+                    let poll_after_secs = token.poll_after_secs();
+                    resumed.pending(token, poll_after_secs)
                 }
             },
             CcCreateOperation::InFlight(token) => {
@@ -1950,20 +1926,20 @@ impl AwsccProvider {
         resume: CcOperationResume<U, U::Resumed>,
         failure: ClassifiedCreateFailure,
     ) -> Result<U::Step, U::Verdict> {
-        let resume = match resume {
+        let (resume, failure) = match resume {
             CcOperationResume::Unissued(attempt) => {
                 match failure.retry_without_identifier(config) {
-                    Some((token, poll_after_secs)) => {
+                    Ok((token, poll_after_secs)) => {
                         return attempt.resend().pending(
                             token.into(),
                             Sent::AllRequestAttributes,
                             poll_after_secs,
                         );
                     }
-                    None => CcOperationResume::Unissued(attempt),
+                    Err(failure) => (CcOperationResume::Unissued(attempt), failure),
                 }
             }
-            issued => issued,
+            issued => (issued, failure),
         };
         let fallback = match &resume {
             CcOperationResume::Unissued(_) => None,
@@ -5754,6 +5730,16 @@ mod tests {
                 ] {
                     assert!(text.contains(expected), "{text}");
                 }
+            } else {
+                assert!(
+                    text.contains(concat!(
+                        "the failed create reported identifier `partial-bucket`, ",
+                        "but its existence could not be checked and this create has no evidence ",
+                        "of having created it, so it was not recorded in state\n",
+                        "  remediation: if it exists, remove the conflicting resource, or import it"
+                    )),
+                    "{text}"
+                );
             }
             assert!(service.saw_create_resource.load(Ordering::SeqCst));
             assert!(service.saw_get_resource.load(Ordering::SeqCst));

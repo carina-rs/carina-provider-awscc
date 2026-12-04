@@ -1401,13 +1401,40 @@ async fn issued_send_failure_requires_ownership_evidence(seam: Seam) {
                         .await
                 }
                 Seam::Resume => {
-                    provider
+                    let step = provider
                         .resume_create_step(
                             resource.as_resource(),
                             CcCreateResume::<TestCreateAttempt, TestIssuedCreate>::Issued(
-                                issued, token,
+                                issued,
+                                token.clone(),
                             ),
                             request,
+                        )
+                        .await
+                        .expect("an issued unconfirmed resume must only re-pend");
+                    let TestCreateStep::Pending {
+                        token: next_token,
+                        issued: Some(identifier),
+                        ..
+                    } = step
+                    else {
+                        panic!("an issued unconfirmed resume must remain pending: {step:?}");
+                    };
+                    assert_eq!(next_token, token);
+                    assert_eq!(identifier.as_str(), fixture.identifier());
+                    assert_eq!(service.calls("CreateResource"), 0);
+                    assert_eq!(service.calls("GetResource"), 0);
+                    assert!(service.actions().is_empty());
+                    provider
+                        .poll_create_step(
+                            resource.as_resource(),
+                            CcCreatePoll::<TestCreateAttempt, TestIssuedCreate>::Issued(
+                                TestIssuedCreate { identifier },
+                                next_token,
+                            ),
+                            PollRequest {
+                                finality: PollFinality::Continue,
+                            },
                         )
                         .await
                 }
@@ -1423,7 +1450,7 @@ async fn issued_send_failure_requires_ownership_evidence(seam: Seam) {
 }
 both_seams!(
     poll_issued_send_failure_requires_ownership_evidence,
-    resume_issued_send_failure_requires_ownership_evidence,
+    resume_then_poll_issued_send_failure_requires_ownership_evidence,
     issued_send_failure_requires_ownership_evidence
 );
 

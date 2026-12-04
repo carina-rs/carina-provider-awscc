@@ -145,7 +145,10 @@ a fresh token while attempts remain; otherwise leave no resource. CANCEL_COMPLET
 never resends, even with a retryable message. Never keep a terminal
 request in flight. An expired token completes a found read only with W1; not found
 leaves no resource and a read error remains pending. Poll, resume, expired-token
-recovery and issued send failure share one ownership decision. An issued handle cannot
+recovery and issued poll send errors share one ownership decision. For an issued
+unconfirmed poll, a desired-state build error preserves the pending token. An issued
+unconfirmed resume only re-pends the unchanged token; the next poll sends the request.
+An issued handle cannot
 carry a not-issued token. Recording adapters require RecordableCreateIdentifier,
 constructed only from SUCCESS, a read-back continuation, or that decision with W1.
 
