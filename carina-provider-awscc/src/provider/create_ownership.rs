@@ -458,8 +458,8 @@ impl AwsccProvider {
         }
     }
 
-    /// The single ownership decision used by terminal failures, expired
-    /// tokens and issued send failures, for both poll and resume adapters.
+    /// Shared ownership decision for terminal failures, expired tokens whose read
+    /// finds a resource, and issued send failures during polling.
     fn decide_create_ownership(
         &self,
         resource: &Resource<impl Sized, NoPlaceholder, AbsoluteBindingAddress, impl Sized>,

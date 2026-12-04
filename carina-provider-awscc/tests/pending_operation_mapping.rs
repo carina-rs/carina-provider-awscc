@@ -2264,7 +2264,7 @@ async fn assert_issued_poll_pre_send_failure_preserves_pending(
     resource: Resource,
     issued_identifier: AppliedIdentifier,
 ) {
-    let (provider, service) = provider_with_script([("GetResource", vec![not_found()])]).await;
+    let (provider, service) = provider_with_script([]).await;
     let resource = resource.with_attribute(
         "tags",
         Value::Concrete(ConcreteValue::Map(IndexMap::from([(
