@@ -6,6 +6,8 @@ use carina_core::provider::Provider as _;
 use carina_core::test_utils::provider_text::BindProviderText as _;
 use carina_core::test_utils::provider_text::NativeWireFixture as _;
 mod common;
+#[path = "pending_operation_mapping/failed_create_ownership.rs"]
+mod failed_create_ownership;
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::future::Future;
@@ -552,24 +554,24 @@ impl CcIssuedCreate for TestIssuedCreate {
 
     fn succeeded(
         self,
-        identifier: AppliedIdentifier,
+        identifier: carina_provider_awscc::provider::RecordableCreateIdentifier,
         attributes: BTreeMap<String, Value>,
     ) -> Result<Self::Step, Self::Verdict> {
         Ok(TestCreateStep::Succeeded {
-            identifier,
+            identifier: identifier.into_applied(),
             attributes,
         })
     }
 
     fn partial(
         self,
-        identifier: AppliedIdentifier,
+        identifier: carina_provider_awscc::provider::RecordableCreateIdentifier,
         attributes: BTreeMap<String, Value>,
         reason: ProviderError,
         missing_attributes: carina_provider_awscc::provider::read_back::NonEmptyAttributeNames,
     ) -> Result<Self::Step, Self::Verdict> {
         Ok(TestCreateStep::Partial {
-            identifier,
+            identifier: identifier.into_applied(),
             attributes,
             reason: reason.clone().into_host_for_test().to_string(),
             retryability: reason.retryability(),
@@ -579,12 +581,12 @@ impl CcIssuedCreate for TestIssuedCreate {
 
     fn identifier_reported(
         self,
-        identifier: AppliedIdentifier,
+        identifier: carina_provider_awscc::provider::RecordableCreateIdentifier,
         observation: Observation,
         error: ProviderError,
     ) -> Self::Verdict {
         TestCreateVerdict::IdentifierReported {
-            identifier,
+            identifier: identifier.into_applied(),
             observation: Box::new(observation),
             error: Box::new(error),
         }
@@ -666,21 +668,24 @@ impl CcResumedCreate for TestIssuedCreate {
 
     fn completed(
         self,
-        identifier: AppliedIdentifier,
+        identifier: carina_provider_awscc::provider::RecordableCreateIdentifier,
         state: AppliedState,
     ) -> Result<Self::Step, Self::Verdict> {
-        Ok(TestCreateStep::Completed { identifier, state })
+        Ok(TestCreateStep::Completed {
+            identifier: identifier.into_applied(),
+            state,
+        })
     }
 
     fn partial(
         self,
-        identifier: AppliedIdentifier,
+        identifier: carina_provider_awscc::provider::RecordableCreateIdentifier,
         attributes: BTreeMap<String, Value>,
         reason: ProviderError,
         missing_attributes: carina_provider_awscc::provider::read_back::NonEmptyAttributeNames,
     ) -> Result<Self::Step, Self::Verdict> {
         Ok(TestCreateStep::Partial {
-            identifier,
+            identifier: identifier.into_applied(),
             attributes,
             reason: reason.clone().into_host_for_test().to_string(),
             retryability: reason.retryability(),
@@ -690,12 +695,12 @@ impl CcResumedCreate for TestIssuedCreate {
 
     fn identifier_reported(
         self,
-        identifier: AppliedIdentifier,
+        identifier: carina_provider_awscc::provider::RecordableCreateIdentifier,
         observation: Observation,
         error: ProviderError,
     ) -> Self::Verdict {
         TestCreateVerdict::IdentifierReported {
-            identifier,
+            identifier: identifier.into_applied(),
             observation: Box::new(observation),
             error: Box::new(error),
         }
@@ -2191,6 +2196,130 @@ async fn unconfirmed_create_pre_send_failure_from_resume_preserves_pending_token
 }
 
 #[tokio::test]
+async fn issued_resume_unconfirmed_repends_unchanged_token_without_aws_calls() {
+    let (provider, service) =
+        provider_with_script(std::iter::empty::<(&'static str, Vec<Reply>)>()).await;
+    let resource = common::normalize_resource(vpc_resource()).await;
+    let token = create_token(json!({
+        "phase": "unconfirmed",
+        "attempt": 2,
+        "resends": 7,
+        "client_token": TEST_CLIENT_TOKEN,
+        "poll_after_secs": 11,
+    }));
+    let issued_identifier = vpc_identifier();
+
+    let step = provider
+        .resume_create_step::<TestCreateAttempt>(
+            resource.as_resource(),
+            CcCreateResume::Issued(
+                TestIssuedCreate {
+                    identifier: issued_identifier.clone(),
+                },
+                token.clone(),
+            ),
+            PollRequest {
+                finality: PollFinality::Continue,
+            },
+        )
+        .await
+        .expect("an issued unconfirmed resume must only re-pend");
+
+    let TestCreateStep::Pending {
+        token: next_token,
+        poll_after_secs,
+        issued,
+    } = step
+    else {
+        panic!("an issued unconfirmed resume must remain pending");
+    };
+    assert_eq!(next_token, token);
+    assert_eq!(poll_after_secs, 11);
+    assert_eq!(issued, Some(issued_identifier));
+    assert_eq!(service.calls("CreateResource"), 0);
+    assert_eq!(service.calls("GetResource"), 0);
+    assert!(
+        service.actions().is_empty(),
+        "resume must send no AWS requests"
+    );
+}
+
+#[tokio::test]
+async fn issued_poll_unconfirmed_pre_send_failure_preserves_pending_token_for_vpc() {
+    assert_issued_poll_pre_send_failure_preserves_pending(vpc_resource(), vpc_identifier()).await;
+}
+
+#[tokio::test]
+async fn issued_poll_unconfirmed_pre_send_failure_preserves_pending_token_for_bucket() {
+    let resource = Resource::with_provider("awscc", "s3.Bucket", "pending", None)
+        .with_attribute("bucket_name", string("carina-unconfirmed-bucket"));
+    assert_issued_poll_pre_send_failure_preserves_pending(
+        resource,
+        common::applied_identifier("carina-unconfirmed-bucket"),
+    )
+    .await;
+}
+
+async fn assert_issued_poll_pre_send_failure_preserves_pending(
+    resource: Resource,
+    issued_identifier: AppliedIdentifier,
+) {
+    let (provider, service) = provider_with_script([]).await;
+    let resource = resource.with_attribute(
+        "tags",
+        Value::Concrete(ConcreteValue::Map(IndexMap::from([(
+            "env".to_string(),
+            bool_(true),
+        )]))),
+    );
+    let token = create_token(json!({
+        "phase": "unconfirmed",
+        "attempt": 2,
+        "resends": 7,
+        "client_token": TEST_CLIENT_TOKEN,
+        "poll_after_secs": 11,
+    }));
+
+    let failure = provider
+        .poll_create_step::<TestCreateAttempt>(
+            &resource,
+            CcCreatePoll::Issued(
+                TestIssuedCreate {
+                    identifier: issued_identifier.clone(),
+                },
+                token.clone(),
+            ),
+            PollRequest {
+                finality: PollFinality::Continue,
+            },
+        )
+        .await
+        .expect_err("invalid tags must fail the desired-state build before sending");
+
+    let TestCreateVerdict::InFlight {
+        token: preserved_token,
+        identifier,
+        error,
+    } = failure
+    else {
+        panic!("a desired-state build failure must preserve the pending row: {failure:?}");
+    };
+    assert_eq!(preserved_token, token);
+    assert_eq!(identifier, Some(issued_identifier));
+    assert_eq!(error.variant_name(), "invalid_input");
+    assert!(
+        error
+            .clone()
+            .into_host_for_test()
+            .to_string()
+            .contains("failed to encode `tags` attribute")
+    );
+    assert_eq!(service.calls("CreateResource"), 0);
+    assert_eq!(service.calls("GetResource"), 0);
+    assert!(service.actions().is_empty(), "no AWS request may be sent");
+}
+
+#[tokio::test]
 async fn issued_poll_unconfirmed_client_token_conflict_retries_with_same_token() {
     let (provider, service) =
         provider_with_script([("CreateResource", vec![client_token_conflict()])]).await;
@@ -2241,9 +2370,12 @@ async fn issued_poll_unconfirmed_client_token_conflict_retries_with_same_token()
 }
 
 #[tokio::test]
-async fn issued_poll_unconfirmed_non_retryable_rejection_preserves_create() {
-    let (provider, service) =
-        provider_with_script([("CreateResource", vec![invalid_request()])]).await;
+async fn issued_poll_unconfirmed_non_retryable_rejection_records_w1_observation() {
+    let (provider, service) = provider_with_script([
+        ("CreateResource", vec![invalid_request()]),
+        ("GetResource", vec![not_found()]),
+    ])
+    .await;
     let resource = common::normalize_resource(vpc_resource()).await;
     let token = create_token(json!({
         "phase": "unconfirmed",
@@ -2260,7 +2392,7 @@ async fn issued_poll_unconfirmed_non_retryable_rejection_preserves_create() {
                 TestIssuedCreate {
                     identifier: issued_identifier.clone(),
                 },
-                token.clone(),
+                token,
             ),
             PollRequest {
                 finality: PollFinality::Continue,
@@ -2269,16 +2401,20 @@ async fn issued_poll_unconfirmed_non_retryable_rejection_preserves_create() {
         .await
         .expect_err("a permanent rejection cannot disprove an earlier create send");
 
-    let TestCreateVerdict::InFlight {
-        token: preserved,
-        identifier: Some(identifier),
+    let TestCreateVerdict::IdentifierReported {
+        identifier,
+        observation,
         error,
     } = failure
     else {
-        panic!("an issued unconfirmed rejection must preserve the create");
+        panic!("an issued send failure with W1 must retain its observation");
     };
-    assert_eq!(preserved, token);
     assert_eq!(identifier, issued_identifier);
+    assert!(matches!(
+        observation.as_ref(),
+        Observation::Read(ReadOutcome::NotFound { .. })
+    ));
+    assert_eq!(service.calls("GetResource"), 1);
     assert_cloudcontrol_api_error(
         &error,
         "Failed to resend create resource; the outcome of the earlier send is unknown",
@@ -2919,6 +3055,36 @@ async fn resume_expired_token_without_identifier_preserves_pending_token() {
         "Cloud Control request token is no longer known"
     );
     assert_eq!(service.calls("GetResource"), 0);
+}
+
+#[tokio::test]
+async fn poll_expired_token_without_identifier_preserves_pending_token() {
+    let (provider, service) = provider_with_script([(
+        "GetResourceRequestStatus",
+        vec![Reply::Error {
+            status: 400,
+            code: "RequestTokenNotFoundException",
+            message: "request token expired",
+        }],
+    )])
+    .await;
+    let resource = common::normalize_resource(vpc_resource()).await;
+    let token = in_flight_create_token(None);
+    let step = poll_test_create(&provider, resource.as_resource(), token.clone())
+        .await
+        .expect("an unknown request with no identifier remains pending");
+
+    let TestCreateStep::Pending {
+        token: next_token,
+        poll_after_secs,
+        issued: None,
+    } = step
+    else {
+        panic!("expired token without an identifier must remain unissued and pending");
+    };
+    assert_eq!(next_token, token);
+    assert_eq!(poll_after_secs, 5);
+    assert_eq!(service.actions(), ["GetResourceRequestStatus"]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -3566,15 +3732,9 @@ async fn failed_status_retry_follows_message_not_handler_error_code() {
     let failure = poll_test_create(&provider, resource.as_resource(), token.clone())
         .await
         .expect_err("a retryable-looking code must not override a permanent message");
-    let TestCreateVerdict::InFlight {
-        token: preserved,
-        identifier: None,
-        error,
-    } = failure
-    else {
-        panic!("an identifier-less accepted create must remain tracked");
+    let TestCreateVerdict::NotCreated(error) = failure else {
+        panic!("terminal create without an identifier must leave no resource");
     };
-    assert_eq!(preserved, token);
     assert_eq!(
         error
             .clone()
@@ -3664,7 +3824,7 @@ async fn retryable_failed_create_with_identifier_is_identifier_reported_without_
 }
 
 #[tokio::test]
-async fn cancel_complete_without_identifier_remains_in_flight_without_reissue() {
+async fn cancel_complete_without_identifier_is_not_created_without_reissue() {
     let (provider, service) = provider_with_script([
         (
             "CreateResource",
@@ -3684,19 +3844,12 @@ async fn cancel_complete_without_identifier_remains_in_flight_without_reissue() 
             .expect("issue create"),
     );
 
-    let expected = token.clone();
     let failure = poll_test_create(&provider, resource.as_resource(), token)
         .await
-        .expect_err("a deliberately canceled create must not be re-issued");
-    let TestCreateVerdict::InFlight {
-        token: preserved,
-        identifier: None,
-        error,
-    } = failure
-    else {
-        panic!("identifier-less CANCEL_COMPLETE must remain tracked");
+        .expect_err("a canceled create must not be re-issued even with a retryable message");
+    let TestCreateVerdict::NotCreated(error) = failure else {
+        panic!("terminal CANCEL_COMPLETE without an identifier must leave no resource");
     };
-    assert_eq!(preserved, expected);
     assert!(
         error
             .clone()
@@ -4187,7 +4340,7 @@ async fn retryable_failed_delete_with_identifier_errors_without_reissue() {
 }
 
 #[tokio::test]
-async fn non_retryable_failed_status_preserves_in_flight_and_identifier_reported_outcomes() {
+async fn non_retryable_failed_status_clears_unknown_and_retains_witnessed_identifier() {
     let (provider, _) = provider_with_script([
         (
             "CreateResource",
@@ -4210,19 +4363,12 @@ async fn non_retryable_failed_status_preserves_in_flight_and_identifier_reported
             .await
             .expect("issue create"),
     );
-    let expected = token.clone();
     let error = poll_test_create(&provider, resource.as_resource(), token)
         .await
         .expect_err("failed create without identifier must error");
-    let TestCreateVerdict::InFlight {
-        token: preserved,
-        identifier: None,
-        error,
-    } = error
-    else {
-        panic!("failure without identifier must remain tracked");
+    let TestCreateVerdict::NotCreated(error) = error else {
+        panic!("terminal failure without identifier must leave no resource");
     };
-    assert_eq!(preserved, expected);
     assert_eq!(error.variant_name(), "api_error");
     assert!(
         error
@@ -4334,15 +4480,9 @@ async fn status_retry_exhaustion_preserves_the_last_operation_failure() {
         .await
         .expect_err("final retryable status should return its real failure");
 
-    let TestCreateVerdict::InFlight {
-        token: preserved,
-        identifier: None,
-        error,
-    } = error
-    else {
-        panic!("exhausted status retry without an identifier must remain tracked");
+    let TestCreateVerdict::NotCreated(error) = error else {
+        panic!("terminal create without an identifier must leave no resource");
     };
-    assert_eq!(preserved, token);
     assert_eq!(
         error
             .clone()
@@ -5302,9 +5442,9 @@ async fn typed_retryability_create_dependency_is_unclassified() {
             in_flight_create_token(None),
         )
         .await
-        .expect_err("failed create must remain tracked");
-        let TestCreateVerdict::InFlight { error, .. } = failure else {
-            panic!("expected tracked create failure, got {failure:?}");
+        .expect_err("failed create must return no resource");
+        let TestCreateVerdict::NotCreated(error) = failure else {
+            panic!("expected no-resource create failure, got {failure:?}");
         };
         let error = error.into_host_for_test();
         assert_eq!(error.retryability(), Retryability::Unclassified);

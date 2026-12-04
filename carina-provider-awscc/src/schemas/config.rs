@@ -109,10 +109,18 @@ pub enum TagsWire {
     Map,
 }
 
+/// Origin of one CFN primaryIdentifier component.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IdentifierOrigin {
+    ServiceIssued,
+    CallerDetermined,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct PrimaryIdentifierAttribute {
     pub provider_name: &'static str,
     pub dsl_name: &'static str,
+    pub origin: IdentifierOrigin,
 }
 
 #[cfg(test)]

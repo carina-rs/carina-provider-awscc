@@ -398,7 +398,7 @@ pub fn cloudwatch_alarm_config() -> AwsccSchemaConfig {
     AwsccSchemaConfig {
         aws_type_name: "AWS::CloudWatch::Alarm",
         resource_type_name: "cloudwatch.Alarm",
-        primary_identifier: &[crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "AlarmName", dsl_name: "alarm_name" }],
+        primary_identifier: &[crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "AlarmName", dsl_name: "alarm_name", origin: crate::schemas::config::IdentifierOrigin::CallerDetermined }],
         exclusive_groups: &[],
         tags: Some(TagsProperty { provider_name: "Tags", wire: TagsWire::KeyValueList }),
         await_on_read_back: vec![],

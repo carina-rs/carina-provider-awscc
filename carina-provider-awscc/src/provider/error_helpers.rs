@@ -226,6 +226,69 @@ pub(crate) fn cloudcontrol_failure_retryability(
     Retryability::Unclassified
 }
 
+#[derive(Debug, Error)]
+pub(crate) enum CreateOwnershipConflict {
+    #[error(
+        "a resource with identifier `{identifier}` exists, but this create has no evidence of having created it, so it was not recorded in state\n  remediation: remove the conflicting resource, or import it"
+    )]
+    Found { identifier: String },
+    #[error(
+        "the failed create reported identifier `{identifier}`, but its existence could not be checked and this create has no evidence of having created it, so it was not recorded in state\n  remediation: if it exists, remove the conflicting resource, or import it"
+    )]
+    ExistenceUnknown { identifier: String },
+    #[error(
+        "a resource with identifier `{identifier}` already exists and was not created by this request, so it was not recorded in state\n  remediation: remove the conflicting resource, or import it"
+    )]
+    AlreadyExists { identifier: String },
+}
+
+impl CreateOwnershipConflict {
+    pub(crate) fn new(identifier: impl Into<String>) -> Self {
+        Self::Found {
+            identifier: identifier.into(),
+        }
+    }
+}
+
+#[derive(Debug, Error)]
+#[error("{subject}: {message}\n  {conflict}")]
+struct AwsServiceOwnershipCause<E, Subject>
+where
+    E: std::error::Error + 'static,
+    Subject: std::fmt::Debug + std::fmt::Display,
+{
+    subject: Subject,
+    message: AwsServiceMessage,
+    conflict: CreateOwnershipConflict,
+    #[source]
+    source: AwsSdkError<E>,
+}
+
+pub(crate) fn api_error_with_create_ownership<E, S, Subject>(
+    context: &'static str,
+    operation: S,
+    subject: Subject,
+    err: AwsSdkError<E>,
+    conflict: Option<CreateOwnershipConflict>,
+) -> ProviderError
+where
+    S: Into<String>,
+    Subject: std::fmt::Debug + std::fmt::Display + Send + Sync + 'static,
+    E: std::error::Error + ProvideErrorMetadata + ProvideErrorKind + Send + Sync + 'static,
+{
+    match conflict {
+        None => api_error_with_meta_and_subject(context, operation, subject, err),
+        Some(conflict) => api_error_with_meta_cause(context, operation, err, |message, source| {
+            AwsServiceOwnershipCause {
+                subject,
+                message,
+                source,
+                conflict,
+            }
+        }),
+    }
+}
+
 /// Terminal CloudControl operation status returned after a successful API call.
 #[derive(Debug, Error)]
 pub(crate) enum CloudControlOperationFailure {
@@ -235,6 +298,11 @@ pub(crate) enum CloudControlOperationFailure {
         "{status_message}\n  remediation: remove `archive_policy` from the configuration, run `carina apply`, then run `carina destroy`"
     )]
     SnsTopicArchivePolicy { status_message: String },
+    #[error("{status_message}\n  {conflict}")]
+    CreateNotOwned {
+        status_message: String,
+        conflict: CreateOwnershipConflict,
+    },
 }
 
 impl CloudControlOperationFailure {
@@ -243,8 +311,9 @@ impl CloudControlOperationFailure {
         operation: OperationKind,
         error_code: Option<&HandlerErrorCode>,
     ) -> ProviderError {
-        let (Self::Generic { status_message } | Self::SnsTopicArchivePolicy { status_message }) =
-            &self;
+        let (Self::Generic { status_message }
+        | Self::SnsTopicArchivePolicy { status_message }
+        | Self::CreateNotOwned { status_message, .. }) = &self;
         let retryability = cloudcontrol_failure_retryability(operation, error_code, status_message);
         let mut error = ProviderError::api_error_caused_by("Operation failed", self)
             .with_retryability(retryability);
@@ -287,6 +356,47 @@ mod tests {
     use carina_aws_types::sdk::cloudcontrol::types::error::GeneralServiceException;
     use carina_core::test_utils::provider_text::BindProviderText as _;
     use carina_provider_protocol::types::ProviderErrorKind;
+
+    #[test]
+    fn ownership_remediation_keeps_sdk_metadata_and_typed_cause() {
+        let source = SdkError::service_error(
+            ErrorMetadata::builder()
+                .code("InvalidRequestException")
+                .message("original create rejection")
+                .build(),
+            Response::new(StatusCode::try_from(400).unwrap(), SdkBody::empty()),
+        );
+        let error = api_error_with_create_ownership(
+            "Failed to create resource",
+            "cloudcontrol.CreateResource",
+            "AWS::IAM::Role".to_string(),
+            source,
+            Some(CreateOwnershipConflict::new("conflicting-role")),
+        )
+        .into_host_for_test();
+        assert!(
+            error
+                .detail()
+                .cause()
+                .unwrap()
+                .is::<AwsServiceOwnershipCause<ErrorMetadata, String>>()
+        );
+        assert_eq!(error.detail().status, Some(400));
+        assert_eq!(
+            error.detail().code().unwrap().to_string(),
+            "InvalidRequestException"
+        );
+        let text = error.to_string();
+        for expected in [
+            "original create rejection",
+            "cloudcontrol.CreateResource",
+            "conflicting-role",
+            "not recorded in state",
+            "remove the conflicting resource, or import it",
+        ] {
+            assert!(text.contains(expected), "{text}");
+        }
+    }
 
     #[test]
     fn typed_retryability_sdk_errors_survive_host_binding() {

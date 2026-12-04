@@ -75,7 +75,7 @@ pub fn scheduler_schedule_group_config() -> AwsccSchemaConfig {
     AwsccSchemaConfig {
         aws_type_name: "AWS::Scheduler::ScheduleGroup",
         resource_type_name: "scheduler.ScheduleGroup",
-        primary_identifier: &[crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "Name", dsl_name: "name" }],
+        primary_identifier: &[crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "Name", dsl_name: "name", origin: crate::schemas::config::IdentifierOrigin::CallerDetermined }],
         exclusive_groups: &[],
         tags: Some(TagsProperty { provider_name: "Tags", wire: TagsWire::KeyValueList }),
         await_on_read_back: vec![],

@@ -341,10 +341,10 @@ impl CcIssuedCreate for GuestIssuedCreate {
 
     fn succeeded(
         self,
-        identifier: CoreAppliedIdentifier,
+        identifier: carina_provider_awscc::provider::RecordableCreateIdentifier,
         attributes: BTreeMap<String, CoreValue>,
     ) -> Result<Self::Step, Self::Verdict> {
-        let finishing = self.0.canonicalize(identifier);
+        let finishing = self.0.canonicalize(identifier.into_applied());
         finish_encoded(
             finishing,
             issued_create_attributes_to_proto(&attributes),
@@ -355,12 +355,12 @@ impl CcIssuedCreate for GuestIssuedCreate {
 
     fn partial(
         self,
-        identifier: CoreAppliedIdentifier,
+        identifier: carina_provider_awscc::provider::RecordableCreateIdentifier,
         attributes: BTreeMap<String, CoreValue>,
         reason: CoreProviderError,
         missing_attributes: carina_provider_awscc::provider::read_back::NonEmptyAttributeNames,
     ) -> Result<Self::Step, Self::Verdict> {
-        let finishing = self.0.canonicalize(identifier);
+        let finishing = self.0.canonicalize(identifier.into_applied());
         finish_encoded(
             finishing,
             partial_create_attributes_to_proto(&attributes),
@@ -379,12 +379,12 @@ impl CcIssuedCreate for GuestIssuedCreate {
 
     fn identifier_reported(
         self,
-        identifier: CoreAppliedIdentifier,
+        identifier: carina_provider_awscc::provider::RecordableCreateIdentifier,
         observation: CoreObservation,
         error: CoreProviderError,
     ) -> Self::Verdict {
         self.0
-            .canonicalize(identifier)
+            .canonicalize(identifier.into_applied())
             .identifier_reported(observation_to_sdk(observation), error)
     }
 
@@ -418,10 +418,10 @@ impl CcIssuedCreate for GuestPolledIssuedCreate {
 
     fn succeeded(
         self,
-        identifier: CoreAppliedIdentifier,
+        identifier: carina_provider_awscc::provider::RecordableCreateIdentifier,
         attributes: BTreeMap<String, CoreValue>,
     ) -> Result<Self::Step, Self::Verdict> {
-        let finishing = self.0.canonicalize(identifier);
+        let finishing = self.0.canonicalize(identifier.into_applied());
         finish_encoded(
             finishing,
             issued_create_attributes_to_proto(&attributes),
@@ -434,12 +434,12 @@ impl CcIssuedCreate for GuestPolledIssuedCreate {
 
     fn partial(
         self,
-        identifier: CoreAppliedIdentifier,
+        identifier: carina_provider_awscc::provider::RecordableCreateIdentifier,
         attributes: BTreeMap<String, CoreValue>,
         reason: CoreProviderError,
         missing_attributes: carina_provider_awscc::provider::read_back::NonEmptyAttributeNames,
     ) -> Result<Self::Step, Self::Verdict> {
-        let finishing = self.0.canonicalize(identifier);
+        let finishing = self.0.canonicalize(identifier.into_applied());
         finish_encoded(
             finishing,
             partial_create_attributes_to_proto(&attributes),
@@ -460,12 +460,12 @@ impl CcIssuedCreate for GuestPolledIssuedCreate {
 
     fn identifier_reported(
         self,
-        identifier: CoreAppliedIdentifier,
+        identifier: carina_provider_awscc::provider::RecordableCreateIdentifier,
         observation: CoreObservation,
         error: CoreProviderError,
     ) -> Self::Verdict {
         self.0
-            .canonicalize(identifier)
+            .canonicalize(identifier.into_applied())
             .identifier_reported(observation_to_sdk(observation), error)
             .into()
     }
@@ -534,10 +534,10 @@ impl CcResumedCreate for GuestResumedCreate {
 
     fn completed(
         self,
-        identifier: CoreAppliedIdentifier,
+        identifier: carina_provider_awscc::provider::RecordableCreateIdentifier,
         state: CoreAppliedState,
     ) -> Result<Self::Step, Self::Verdict> {
-        let finishing = self.0.canonicalize(identifier);
+        let finishing = self.0.canonicalize(identifier.into_applied());
         finish_encoded(
             finishing,
             resumed_state_to_proto(&state),
@@ -548,12 +548,12 @@ impl CcResumedCreate for GuestResumedCreate {
 
     fn partial(
         self,
-        identifier: CoreAppliedIdentifier,
+        identifier: carina_provider_awscc::provider::RecordableCreateIdentifier,
         attributes: BTreeMap<String, CoreValue>,
         reason: CoreProviderError,
         missing_attributes: carina_provider_awscc::provider::read_back::NonEmptyAttributeNames,
     ) -> Result<Self::Step, Self::Verdict> {
-        let finishing = self.0.canonicalize(identifier);
+        let finishing = self.0.canonicalize(identifier.into_applied());
         finish_encoded(
             finishing,
             partial_create_attributes_to_proto(&attributes),
@@ -572,12 +572,12 @@ impl CcResumedCreate for GuestResumedCreate {
 
     fn identifier_reported(
         self,
-        identifier: CoreAppliedIdentifier,
+        identifier: carina_provider_awscc::provider::RecordableCreateIdentifier,
         observation: CoreObservation,
         error: CoreProviderError,
     ) -> Self::Verdict {
         self.0
-            .canonicalize(identifier)
+            .canonicalize(identifier.into_applied())
             .identifier_reported(observation_to_sdk(observation), error)
     }
 
@@ -648,10 +648,10 @@ impl CcIssuedCreate for GuestResentIssuedCreate {
 
     fn succeeded(
         self,
-        identifier: CoreAppliedIdentifier,
+        identifier: carina_provider_awscc::provider::RecordableCreateIdentifier,
         attributes: BTreeMap<String, CoreValue>,
     ) -> Result<Self::Step, Self::Verdict> {
-        let finishing = self.0.canonicalize(identifier);
+        let finishing = self.0.canonicalize(identifier.into_applied());
         finish_encoded(
             finishing,
             issued_create_attributes_to_proto(&attributes),
@@ -664,12 +664,12 @@ impl CcIssuedCreate for GuestResentIssuedCreate {
 
     fn partial(
         self,
-        identifier: CoreAppliedIdentifier,
+        identifier: carina_provider_awscc::provider::RecordableCreateIdentifier,
         attributes: BTreeMap<String, CoreValue>,
         reason: CoreProviderError,
         missing_attributes: carina_provider_awscc::provider::read_back::NonEmptyAttributeNames,
     ) -> Result<Self::Step, Self::Verdict> {
-        let finishing = self.0.canonicalize(identifier);
+        let finishing = self.0.canonicalize(identifier.into_applied());
         finish_encoded(
             finishing,
             partial_create_attributes_to_proto(&attributes),
@@ -692,12 +692,12 @@ impl CcIssuedCreate for GuestResentIssuedCreate {
 
     fn identifier_reported(
         self,
-        identifier: CoreAppliedIdentifier,
+        identifier: carina_provider_awscc::provider::RecordableCreateIdentifier,
         observation: CoreObservation,
         error: CoreProviderError,
     ) -> Self::Verdict {
         self.0
-            .canonicalize(identifier)
+            .canonicalize(identifier.into_applied())
             .identifier_reported(observation_to_sdk(observation), error)
             .into()
     }

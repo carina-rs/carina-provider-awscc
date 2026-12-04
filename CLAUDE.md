@@ -107,6 +107,55 @@ Resource definitions are generated from CloudFormation resource type schemas:
 cargo run --bin codegen -- <schema-path>
 ```
 
+### Failed-create ownership
+
+Review primaryIdentifier ownership when generating or changing a resource. Follow
+[Create identifier ownership](CODEGEN.md#create-identifier-ownership). Only the
+seven explicit (CFN type, attribute) entries in service_issued_primary_identifiers
+in [codegen.rs](carina-provider-awscc/src/bin/codegen.rs) supply evidence (W1).
+Generated IdentifierOrigin has two variants: ServiceIssued and CallerDetermined.
+New components default to CallerDetermined, including read-only identifiers.
+Evidence depends only on the generated config; supplied or omitted attributes,
+generated names, echoed identifiers and issued handles supply no evidence.
+There is no pre-create read or persisted ownership evidence. Create tokens retain
+main's field layout in every phase, including the read-back continuation.
+
+The allow-list contains VPC.VpcId, InternetGateway.InternetGatewayId,
+RouteTable.RouteTableId, TransitGateway.Id, IPAM.IpamId, IPAMPool.IpamPoolId and
+KMS Key.KeyId. Review the caller inputs for keys, unique tuples and other ways a
+create could match an existing resource. VPNGateway is excluded because
+CreateVpnGateway may return an existing unattached gateway with identical
+parameters. CODEGEN.md lists the allow-listed types and types excluded from the
+allow-list, with their structural reasons and measurement limits. The codegen test
+requires every entry to name a cached read-only primaryIdentifier component.
+
+AlreadyExists is class A for FAILED and CANCEL_COMPLETE on every attempt: no
+read, no recording and no resend. Preserve its code and status message. Offer
+removal or import only when an identifier is known from the event or issued
+handle; without one, leave the plain failure with its existing retryability.
+For other terminal failures with an identifier, read once through the normal
+read path. With W1, refused failures (class B) record found or failed reads;
+uncertain failures (class C) record every observation. Without W1, found or failed
+reads leave no resource and explain removal or import; not found leaves the plain
+failure. The three ownership remediations are never transient. A plain failure
+keeps its existing retryability.
+
+For other FAILED outcomes without an identifier, a retryable message may schedule
+a fresh token while attempts remain; otherwise leave no resource. CANCEL_COMPLETE
+never resends, even with a retryable message. Never keep a terminal
+request in flight. An expired token completes a found read only with W1; not found
+leaves no resource and a read error remains pending. Poll, resume, expired-token
+recovery and issued poll send errors share one ownership decision. For an issued
+unconfirmed poll, a desired-state build error preserves the pending token. An issued
+unconfirmed resume only re-pends the unchanged token; the next poll sends the request.
+An issued handle cannot
+carry a not-issued token. Recording adapters require RecordableCreateIdentifier,
+constructed only from SUCCESS, a read-back continuation, or that decision with W1.
+
+| Outcome | Result |
+| --- | --- |
+| Expired token, no identifier | Stays pending (poll) / preserved (resume), unchanged from main. |
+
 ## Adding a Resource: Required Tests
 
 When adding a new resource (see `CODEGEN.md` for the codegen steps), two

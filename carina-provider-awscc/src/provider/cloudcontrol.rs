@@ -23,13 +23,17 @@ use carina_plugin_sdk::PhasedToken;
 use carina_provider_protocol::{OperationKind, OperationStep, PendingPhase};
 use serde::{Deserialize, Serialize};
 
+use super::create_ownership::{ClassifiedCreateFailure, CreateSucceeded, DeferredCreateError};
 use super::read_back::{ReadBackContinuation, ReadFailure, UpdateReadBackContinuation};
 
 use super::{
     AwsccProvider, CREATE_RETRY_INITIAL_DELAY_SECS, CREATE_RETRY_MAX_ATTEMPTS,
     CREATE_RETRY_MAX_DELAY_SECS, DELETE_RETRY_INITIAL_DELAY_SECS, DELETE_RETRY_MAX_ATTEMPTS,
     DELETE_RETRY_MAX_DELAY_SECS,
-    error_helpers::{CloudControlOperationFailure, api_error_with_meta_and_subject},
+    error_helpers::{
+        CloudControlOperationFailure, api_error_with_create_ownership,
+        api_error_with_meta_and_subject,
+    },
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -397,8 +401,8 @@ mod client_token {
             self.request.attempt
         }
 
-        pub(crate) fn into_in_flight(self) -> InFlightCreateRequest {
-            self.request
+        pub(crate) fn identifier(&self) -> Option<&str> {
+            self.request.identifier()
         }
 
         pub(crate) fn retry_after_terminal_failure(self) -> NotIssuedCreate {
@@ -408,9 +412,15 @@ mod client_token {
                 poll_after_secs: self.request.poll_after_secs,
             }
         }
+
+        pub(crate) fn into_not_applied(self, error: ProviderError) -> NotAppliedCreate {
+            NotAppliedCreate(error)
+        }
     }
 
-    /// Proof that a create failed before any send could have been accepted.
+    /// A create failure backed by proof that no send was accepted
+    /// (`NotIssuedCreate`) or that an accepted create terminally failed
+    /// (`TerminallyFailedCreate`) and the ownership decision leaves no resource.
     #[derive(Debug)]
     #[doc(hidden)]
     pub struct NotAppliedCreate(ProviderError);
@@ -420,8 +430,8 @@ mod client_token {
             self.0
         }
 
-        pub(crate) fn map_error(self, map: impl FnOnce(ProviderError) -> ProviderError) -> Self {
-            Self(map(self.0))
+        pub(crate) fn for_resource(self, id: carina_core::resource::ResourceId) -> Self {
+            Self(self.0.for_resource(id))
         }
     }
 
@@ -811,6 +821,20 @@ mod client_token {
         }
 
         #[test]
+        fn main_shaped_tokens_round_trip_in_every_create_phase() {
+            for json in [
+                serde_json::json!({"phase":"not_issued", "attempt":0, "client_token":"main", "poll_after_secs":37}),
+                serde_json::json!({"phase":"unconfirmed", "attempt":0, "resends":1, "client_token":"main", "poll_after_secs":37}),
+                serde_json::json!({"phase":"in_flight", "attempt":0, "request":"main", "identifier":"physical-id", "poll_after_secs":37}),
+                serde_json::json!({"phase":"in_flight", "attempt":0, "request":"main", "poll_after_secs":37}),
+                serde_json::json!({"phase":"read_back", "identifier":"physical-id", "resource_type":"ec2.Vpc"}),
+            ] {
+                let token: CcCreateToken = serde_json::from_value(json.clone()).unwrap();
+                assert_eq!(serde_json::to_value(token).unwrap(), json);
+            }
+        }
+
+        #[test]
         fn pre_v13_create_continuation_defaults_to_existing_poll_cadence() {
             let decoded: CcCreateToken = serde_json::from_value(serde_json::json!({
                 "phase": "in_flight",
@@ -966,17 +990,12 @@ pub(crate) enum CcCreateStatus {
     },
     Success {
         token: InFlightCreateRequest,
-        identifier: Option<String>,
+        success: CreateSucceeded,
     },
-    Failed {
-        failure: TerminallyFailedCreate,
-        identifier: Option<String>,
-        error_code: Option<HandlerErrorCode>,
-        status_message: String,
-    },
+    Failed(ClassifiedCreateFailure),
     RequestTokenNotFound {
         token: InFlightCreateRequest,
-        error: ProviderError,
+        error: DeferredCreateError,
     },
     StatusError {
         token: InFlightCreateRequest,
@@ -1438,12 +1457,15 @@ impl AwsccProvider {
             Err(error) if Self::is_request_token_not_found_error(&error) => {
                 return CcCreateStatus::RequestTokenNotFound {
                     token,
-                    error: api_error_with_meta_and_subject(
-                        "Cloud Control request token is no longer known",
-                        "cloudcontrol.GetResourceRequestStatus",
-                        CloudControlRequestToken(request.as_str().to_string()),
-                        error,
-                    ),
+                    error: DeferredCreateError::new(move |conflict| {
+                        api_error_with_create_ownership(
+                            "Cloud Control request token is no longer known",
+                            "cloudcontrol.GetResourceRequestStatus",
+                            CloudControlRequestToken(request.as_str().to_string()),
+                            error,
+                            conflict,
+                        )
+                    }),
                 };
             }
             Err(error) => {
@@ -1480,19 +1502,21 @@ impl AwsccProvider {
                 token,
                 poll_after_secs: POLL_AFTER_SECS,
             },
-            Some(OperationStatus::Success) => CcCreateStatus::Success { token, identifier },
+            Some(OperationStatus::Success) => CcCreateStatus::Success {
+                token,
+                success: CreateSucceeded::from_progress(progress).expect("matched SUCCESS"),
+            },
             Some(status @ (OperationStatus::Failed | OperationStatus::CancelComplete)) => {
                 let failure = TerminallyFailedCreate::from_status(token, status.clone())
                     .expect("matched terminal create status constructs a failure witness");
-                CcCreateStatus::Failed {
+                CcCreateStatus::Failed(ClassifiedCreateFailure::classify(
                     failure,
-                    identifier,
-                    error_code: progress.error_code().cloned(),
-                    status_message: progress
+                    progress.error_code().cloned(),
+                    progress
                         .status_message()
                         .unwrap_or("Unknown error")
                         .to_string(),
-                }
+                ))
             }
             Some(future_status) => {
                 self.diagnostics

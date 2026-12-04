@@ -264,7 +264,6 @@ pub(super) enum ReadBackCompletion<A = Value> {
         missing_attributes: NonEmptyAttributeNames,
     },
     Failed {
-        identifier: AppliedIdentifier,
         error: ProviderError,
     },
 }
@@ -300,9 +299,7 @@ pub(super) fn finish_final_read_back<A>(completion: CreateCompletion<A>) -> Read
             reason: reason.with_retryability(Retryability::Unclassified),
             missing_attributes,
         },
-        CreateCompletion::Failed { identifier, error } => {
-            ReadBackCompletion::Failed { identifier, error }
-        }
+        CreateCompletion::Failed { error } => ReadBackCompletion::Failed { error },
     }
 }
 

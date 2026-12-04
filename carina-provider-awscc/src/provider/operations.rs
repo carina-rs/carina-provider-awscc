@@ -37,7 +37,13 @@ use carina_provider_protocol::{
 use indexmap::IndexMap;
 
 use super::conversion::{aws_value_to_dsl_with_defs, dsl_value_to_aws_with_defs};
-use super::error_helpers::cloudcontrol_failure_retryability;
+use super::create_ownership::{
+    ClassifiedCreateFailure, CreateOwnershipDecision, CreateSucceeded, DeferredCreateError,
+    FailedCreateDecision, RecordableCreateIdentifier, UnknownCreateDecision,
+};
+use super::error_helpers::{
+    CloudControlOperationFailure, CreateOwnershipConflict, cloudcontrol_failure_retryability,
+};
 use super::read_back::{
     NonEmptyAttributeNames, ReadBackCompletion, ReadBackContinuation, ReadBackRequirements,
     ReadFailure, failed_read, finish_final_read_back, validate_declarations,
@@ -49,8 +55,7 @@ use super::{
     InFlightCreateRequest, NotIssuedCreate, NotIssuedRequest, UnconfirmedCreate, get_schema_config,
 };
 use crate::provider::cloudcontrol::{
-    CcCreatePending, CcCreateSend, CcCreateStatus, InFlightCreate, NotAppliedCreate,
-    TerminallyFailedCreate, WaitOutcome,
+    CcCreatePending, CcCreateSend, CcCreateStatus, InFlightCreate, NotAppliedCreate, WaitOutcome,
 };
 use crate::provider::special_cases::internet_gateway_detach_patch;
 use crate::schemas::config::AwsccSchemaConfig;
@@ -60,13 +65,6 @@ pub type CcUpdateStep = OperationStep<UpdateOutcome, ProviderError, CcUpdateToke
 pub type CcDeleteStep = OperationStep<(), ProviderError, CcDeleteToken>;
 
 const POLL_AFTER_SECS: u32 = 5;
-
-struct CreateTerminalFailure {
-    failure: TerminallyFailedCreate,
-    identifier: Option<String>,
-    error_code: Option<HandlerErrorCode>,
-    status_message: String,
-}
 
 async fn drive_operation<T, Token, Initial, Poll, PollFuture, Sleep, SleepFuture>(
     id: &ResourceId,
@@ -127,19 +125,19 @@ pub trait CcIssuedCreate {
     fn identifier(&self) -> &AppliedIdentifier;
     fn succeeded(
         self,
-        identifier: AppliedIdentifier,
+        identifier: RecordableCreateIdentifier,
         attributes: BTreeMap<String, Value>,
     ) -> Result<Self::Step, Self::Verdict>;
     fn partial(
         self,
-        identifier: AppliedIdentifier,
+        identifier: RecordableCreateIdentifier,
         attributes: BTreeMap<String, Value>,
         reason: ProviderError,
         missing_attributes: NonEmptyAttributeNames,
     ) -> Result<Self::Step, Self::Verdict>;
     fn identifier_reported(
         self,
-        identifier: AppliedIdentifier,
+        identifier: RecordableCreateIdentifier,
         observation: Observation,
         error: ProviderError,
     ) -> Self::Verdict;
@@ -217,19 +215,19 @@ pub trait CcResumedCreate {
     fn identifier(&self) -> &AppliedIdentifier;
     fn completed(
         self,
-        identifier: AppliedIdentifier,
+        identifier: RecordableCreateIdentifier,
         state: AppliedState,
     ) -> Result<Self::Step, Self::Verdict>;
     fn partial(
         self,
-        identifier: AppliedIdentifier,
+        identifier: RecordableCreateIdentifier,
         attributes: BTreeMap<String, Value>,
         reason: ProviderError,
         missing_attributes: NonEmptyAttributeNames,
     ) -> Result<Self::Step, Self::Verdict>;
     fn identifier_reported(
         self,
-        identifier: AppliedIdentifier,
+        identifier: RecordableCreateIdentifier,
         observation: Observation,
         error: ProviderError,
     ) -> Self::Verdict;
@@ -425,23 +423,23 @@ impl CcIssuedCreate for IssuedCreate {
 
     fn succeeded(
         self,
-        identifier: AppliedIdentifier,
+        identifier: RecordableCreateIdentifier,
         attributes: BTreeMap<String, Value>,
     ) -> Result<Self::Step, Self::Verdict> {
         Ok(CoreCreateStep::Done(
-            self.canonicalize(identifier)
+            self.canonicalize(identifier.into_applied())
                 .succeeded(attributes.into_iter().collect()),
         ))
     }
 
     fn partial(
         self,
-        identifier: AppliedIdentifier,
+        identifier: RecordableCreateIdentifier,
         attributes: BTreeMap<String, Value>,
         reason: ProviderError,
         missing_attributes: NonEmptyAttributeNames,
     ) -> Result<Self::Step, Self::Verdict> {
-        let finishing = self.canonicalize(identifier);
+        let finishing = self.canonicalize(identifier.into_applied());
         Ok(CoreCreateStep::Done(finishing.partial(
             attributes.into_iter().collect(),
             partial_read_diagnostic(reason, missing_attributes),
@@ -450,11 +448,11 @@ impl CcIssuedCreate for IssuedCreate {
 
     fn identifier_reported(
         self,
-        identifier: AppliedIdentifier,
+        identifier: RecordableCreateIdentifier,
         observation: Observation,
         error: ProviderError,
     ) -> Self::Verdict {
-        self.canonicalize(identifier)
+        self.canonicalize(identifier.into_applied())
             .identifier_reported(observation, error)
     }
 
@@ -531,35 +529,36 @@ impl CcResumedCreate for ResumedCreate {
 
     fn completed(
         self,
-        identifier: AppliedIdentifier,
+        identifier: RecordableCreateIdentifier,
         state: AppliedState,
     ) -> Result<Self::Step, Self::Verdict> {
         Ok(CoreResumeStep::Done(
-            self.canonicalize(identifier).completed(state),
+            self.canonicalize(identifier.into_applied())
+                .completed(state),
         ))
     }
 
     fn partial(
         self,
-        identifier: AppliedIdentifier,
+        identifier: RecordableCreateIdentifier,
         attributes: BTreeMap<String, Value>,
         reason: ProviderError,
         missing_attributes: NonEmptyAttributeNames,
     ) -> Result<Self::Step, Self::Verdict> {
         let diagnostic = partial_read_diagnostic(reason, missing_attributes);
         Ok(CoreResumeStep::Done(
-            self.canonicalize(identifier)
+            self.canonicalize(identifier.into_applied())
                 .partial(attributes.into_iter().collect(), diagnostic),
         ))
     }
 
     fn identifier_reported(
         self,
-        identifier: AppliedIdentifier,
+        identifier: RecordableCreateIdentifier,
         observation: Observation,
         error: ProviderError,
     ) -> Self::Verdict {
-        self.canonicalize(identifier)
+        self.canonicalize(identifier.into_applied())
             .identifier_reported(observation, error)
     }
 
@@ -661,23 +660,23 @@ impl CcIssuedCreate for ResentIssuedCreate {
 
     fn succeeded(
         self,
-        identifier: AppliedIdentifier,
+        identifier: RecordableCreateIdentifier,
         attributes: BTreeMap<String, Value>,
     ) -> Result<Self::Step, Self::Verdict> {
         Ok(CoreResumeStep::Done(
-            self.canonicalize(identifier)
+            self.canonicalize(identifier.into_applied())
                 .succeeded(attributes.into_iter().collect()),
         ))
     }
 
     fn partial(
         self,
-        identifier: AppliedIdentifier,
+        identifier: RecordableCreateIdentifier,
         attributes: BTreeMap<String, Value>,
         reason: ProviderError,
         missing_attributes: NonEmptyAttributeNames,
     ) -> Result<Self::Step, Self::Verdict> {
-        let finishing = self.canonicalize(identifier);
+        let finishing = self.canonicalize(identifier.into_applied());
         Ok(CoreResumeStep::Done(finishing.partial(
             attributes.into_iter().collect(),
             partial_read_diagnostic(reason, missing_attributes),
@@ -686,11 +685,11 @@ impl CcIssuedCreate for ResentIssuedCreate {
 
     fn identifier_reported(
         self,
-        identifier: AppliedIdentifier,
+        identifier: RecordableCreateIdentifier,
         observation: Observation,
         error: ProviderError,
     ) -> Self::Verdict {
-        self.canonicalize(identifier)
+        self.canonicalize(identifier.into_applied())
             .identifier_reported(observation, error)
     }
 
@@ -743,7 +742,6 @@ pub(super) enum CreateCompletion<A = Value> {
         missing_attributes: NonEmptyAttributeNames,
     },
     Failed {
-        identifier: AppliedIdentifier,
         error: ProviderError,
     },
 }
@@ -1000,9 +998,7 @@ impl AwsccProvider {
                 ));
             }
             Err(failure) => {
-                return Err(attempt.not_created(
-                    failure.map_error(|error| error.for_resource(resource.id.clone())),
-                ));
+                return Err(attempt.not_created(failure.for_resource(resource.id.clone())));
             }
         };
         self.finish_initial_pending(&resource.id, attempt, pending)
@@ -1059,9 +1055,7 @@ impl AwsccProvider {
                 ));
             }
             Err(failure) => {
-                return Err(attempt.not_created(
-                    failure.map_error(|error| error.for_resource(resource.id.clone())),
-                ));
+                return Err(attempt.not_created(failure.for_resource(resource.id.clone())));
             }
         };
         self.finish_initial_pending(&resource.id, attempt.resend(), pending)
@@ -1122,8 +1116,10 @@ impl AwsccProvider {
                 if let Err(error) = continuation.validate(&resource.id, issued.identifier()) {
                     return Err(issued.preserve(CcCreateToken::ReadBack(continuation), error));
                 }
-                let identifier = continuation.identifier().clone();
-                let read_back = self.read_resource(&resource.id, &identifier).await;
+                let identifier = RecordableCreateIdentifier::after_read_back(&continuation);
+                let read_back = self
+                    .read_resource(&resource.id, identifier.identifier())
+                    .await;
                 return self
                     .finish_create_success(
                         resource,
@@ -1144,16 +1140,23 @@ impl AwsccProvider {
         };
         match token {
             CcCreateOperation::NotIssued(token) => {
+                let attempt = match poll {
+                    CcOperationPoll::Unissued(attempt) => attempt,
+                    CcOperationPoll::Issued(issued) => {
+                        return Err(issued.no_resource(
+                            ProviderError::internal(
+                                "An issued create cannot carry a not-issued token",
+                            )
+                            .for_resource(resource.id.clone()),
+                        ));
+                    }
+                };
                 let desired_state = match self.create_desired_state(resource, config) {
                     Ok(desired_state) => desired_state,
                     Err(error) => {
-                        return self
-                            .finish_polled_not_applied(
-                                &resource.id,
-                                poll,
-                                token.into_not_applied(error.for_resource(resource.id.clone())),
-                            )
-                            .await;
+                        return Err(attempt.not_created(
+                            token.into_not_applied(error.for_resource(resource.id.clone())),
+                        ));
                     }
                 };
                 let pending = match self
@@ -1167,38 +1170,43 @@ impl AwsccProvider {
                 {
                     Ok(CcCreateSend::Pending(pending)) => pending,
                     Ok(CcCreateSend::Preserve { token, error }) => {
-                        return Err(Self::preserve_polled(
-                            poll,
+                        return Err(attempt.preserve(
                             token.into(),
-                            error.into_error().for_resource(resource.id.clone()),
+                            error.map_error(|error| error.for_resource(resource.id.clone())),
                         ));
                     }
                     Err(failure) => {
-                        return self
-                            .finish_polled_not_applied(
-                                &resource.id,
-                                poll,
-                                failure.map_error(|error| error.for_resource(resource.id.clone())),
-                            )
-                            .await;
+                        return Err(attempt.not_created(failure.for_resource(resource.id.clone())));
                     }
                 };
-                self.continue_polled_pending(&resource.id, poll, pending)
+                self.continue_polled_pending(
+                    &resource.id,
+                    CcOperationPoll::Unissued(attempt),
+                    pending,
+                )
             }
             CcCreateOperation::Unconfirmed(token) => {
-                let pending = match self.create_desired_state(resource, config) {
-                    Ok(desired_state) => {
-                        self.send_unconfirmed_create(
-                            config.aws_type_name,
-                            desired_state,
-                            config.schema.as_schema().operation_config(),
-                            &token,
-                        )
-                        .await
+                let desired_state = match self.create_desired_state(resource, config) {
+                    Ok(desired_state) => desired_state,
+                    Err(error) => {
+                        let error = error.for_resource(resource.id.clone());
+                        return Err(match poll {
+                            CcOperationPoll::Unissued(attempt) => {
+                                attempt.preserve(token.into(), InFlightCreate::new(error))
+                            }
+                            CcOperationPoll::Issued(issued) => issued.preserve(token.into(), error),
+                        });
                     }
-                    Err(error) => Err(InFlightCreate::new(error)),
                 };
-                let pending = match pending {
+                let pending = match self
+                    .send_unconfirmed_create(
+                        config.aws_type_name,
+                        desired_state,
+                        config.schema.as_schema().operation_config(),
+                        &token,
+                    )
+                    .await
+                {
                     Ok(pending) => pending,
                     Err(failure) => {
                         let failure =
@@ -1208,7 +1216,22 @@ impl AwsccProvider {
                                 Err(attempt.preserve(token.into(), failure))
                             }
                             CcOperationPoll::Issued(issued) => {
-                                Err(issued.preserve(token.into(), failure.into_error()))
+                                let (decision, observation) = self
+                                    .decide_issued_send_failure(
+                                        resource,
+                                        config,
+                                        issued.identifier().clone(),
+                                        DeferredCreateError::provider(failure.into_error()),
+                                    )
+                                    .await;
+                                Err(match decision {
+                                    CreateOwnershipDecision::NoResource(error) => {
+                                        issued.no_resource(error)
+                                    }
+                                    CreateOwnershipDecision::Record { identifier, error } => {
+                                        issued.identifier_reported(identifier, observation, error)
+                                    }
+                                })
                             }
                         };
                     }
@@ -1220,33 +1243,6 @@ impl AwsccProvider {
                 self.finish_polled_status(resource, config, poll, status, poll_request)
                     .await
             }
-        }
-    }
-
-    async fn finish_polled_not_applied<U: CcPollAttempt>(
-        &self,
-        id: &ResourceId,
-        poll: CcOperationPoll<U, U::Issued>,
-        failure: NotAppliedCreate,
-    ) -> Result<U::Step, U::Verdict> {
-        match poll {
-            CcOperationPoll::Unissued(attempt) => Err(attempt.not_created(failure)),
-            CcOperationPoll::Issued(issued) => {
-                Err(self.failed_issued(id, issued, failure.into_error()).await)
-            }
-        }
-    }
-
-    fn preserve_polled<U: CcPollAttempt>(
-        poll: CcOperationPoll<U, U::Issued>,
-        token: CcCreateOperation,
-        error: ProviderError,
-    ) -> U::Verdict {
-        match poll {
-            CcOperationPoll::Unissued(attempt) => {
-                attempt.preserve(token, InFlightCreate::new(error))
-            }
-            CcOperationPoll::Issued(issued) => issued.preserve(token.into(), error),
         }
     }
 
@@ -1317,35 +1313,13 @@ impl AwsccProvider {
                 self.recover_expired_poll(resource, config, poll, token, error, poll_request)
                     .await
             }
-            CcCreateStatus::Success { token, identifier } => {
-                self.complete_polled_success(
-                    resource,
-                    config,
-                    poll,
-                    token,
-                    identifier,
-                    poll_request,
-                )
-                .await
+            CcCreateStatus::Success { token, success } => {
+                self.complete_polled_success(resource, config, poll, token, success, poll_request)
+                    .await
             }
-            CcCreateStatus::Failed {
-                failure,
-                identifier,
-                error_code,
-                status_message,
-            } => {
-                self.finish_polled_failure(
-                    resource,
-                    config,
-                    poll,
-                    CreateTerminalFailure {
-                        failure,
-                        identifier,
-                        error_code,
-                        status_message,
-                    },
-                )
-                .await
+            CcCreateStatus::Failed(failure) => {
+                self.finish_polled_failure(resource, config, poll, failure)
+                    .await
             }
         }
     }
@@ -1356,7 +1330,7 @@ impl AwsccProvider {
         config: &AwsccSchemaConfig,
         poll: CcOperationPoll<U, U::Issued>,
         token: InFlightCreateRequest,
-        token_error: ProviderError,
+        token_error: DeferredCreateError,
         poll_request: PollRequest,
     ) -> Result<U::Step, U::Verdict> {
         let issued = match poll {
@@ -1371,25 +1345,23 @@ impl AwsccProvider {
             }
         };
         let identifier = issued.identifier().clone();
-        match self.read_resource(&resource.id, &identifier).await {
-            Ok(found @ ReadOutcome::Found { .. }) => {
+        match self
+            .decide_unknown_create(resource, config, identifier, token_error)
+            .await
+        {
+            UnknownCreateDecision::Record { identifier, read } => {
                 self.finish_create_success(
                     resource,
                     config,
                     issued,
                     identifier,
-                    Ok(found),
+                    Ok(read),
                     poll_request,
                 )
                 .await
             }
-            // Cloud Control only forgets request tokens after the operation has
-            // finished. A successful absence read is therefore terminal; the
-            // forgotten token can never make progress if it is re-pended.
-            Ok(ReadOutcome::NotFound { .. }) => Err(issued.no_resource(token_error)),
-            // A read failure does not prove absence, so keep the accepted
-            // create in flight and let a later observation resolve it.
-            Err(_) => issued.pending(token.into(), POLL_AFTER_SECS),
+            UnknownCreateDecision::NoResource(error) => Err(issued.no_resource(error)),
+            UnknownCreateDecision::Pending => issued.pending(token.into(), POLL_AFTER_SECS),
         }
     }
 
@@ -1399,18 +1371,15 @@ impl AwsccProvider {
         config: &AwsccSchemaConfig,
         poll: CcOperationPoll<U, U::Issued>,
         token: InFlightCreateRequest,
-        status_identifier: Option<String>,
+        success: CreateSucceeded,
         poll_request: PollRequest,
     ) -> Result<U::Step, U::Verdict> {
-        let status_identifier = status_identifier
-            .and_then(|identifier| applied_identifier(&resource.id, "create", identifier).ok());
+        let status_identifier = token.identifier().and_then(|identifier| {
+            applied_identifier(&resource.id, "create", identifier.to_string()).ok()
+        });
         let (issued, read_identifier) = match poll {
             CcOperationPoll::Unissued(attempt) => {
-                let Some(identifier) = status_identifier.or_else(|| {
-                    token.identifier().and_then(|identifier| {
-                        applied_identifier(&resource.id, "create", identifier.to_string()).ok()
-                    })
-                }) else {
+                let Some(identifier) = status_identifier else {
                     let error = ProviderError::api_error(
                         "Cloud Control reported create success without an identifier",
                     )
@@ -1429,7 +1398,7 @@ impl AwsccProvider {
             resource,
             config,
             issued,
-            read_identifier,
+            RecordableCreateIdentifier::after_success(success, read_identifier),
             read_back,
             poll_request,
         )
@@ -1441,52 +1410,41 @@ impl AwsccProvider {
         resource: &Resource<impl Sized, NoPlaceholder, AbsoluteBindingAddress, impl Sized>,
         config: &AwsccSchemaConfig,
         poll: CcOperationPoll<U, U::Issued>,
-        failure: CreateTerminalFailure,
+        failure: ClassifiedCreateFailure,
     ) -> Result<U::Step, U::Verdict> {
-        let CreateTerminalFailure {
-            failure,
-            identifier: status_identifier,
-            error_code,
-            status_message,
-        } = failure;
-        let status = failure.status().clone();
-        let already_applied =
-            status_identifier.is_some() || matches!(&poll, CcOperationPoll::Issued(_));
-        let error = cloudcontrol_create_failure(
-            &resource.id,
-            &status,
-            error_code.as_ref(),
-            &status_message,
-            already_applied,
-        );
-        let status_identifier = status_identifier
-            .and_then(|identifier| applied_identifier(&resource.id, "create", identifier).ok());
-        match poll {
-            CcOperationPoll::Issued(issued) => {
-                let identifier = status_identifier.unwrap_or_else(|| issued.identifier().clone());
-                Err(self
-                    .failed_issued_as(&resource.id, identifier, issued, error)
-                    .await)
-            }
-            CcOperationPoll::Unissued(attempt) => {
-                if let Some(identifier) = status_identifier {
-                    let issued = attempt.issued(identifier.clone());
-                    Err(self
-                        .failed_issued_as(&resource.id, identifier, issued, error)
-                        .await)
-                } else if matches!(failure.status(), OperationStatus::Failed)
-                    && handler_failure_retryable(&status_message)
-                    && failure.attempt() < create_max_attempts(config)
-                {
-                    let attempt_number = failure.attempt();
-                    attempt.pending(
-                        failure.retry_after_terminal_failure().into(),
-                        create_retry_delay(attempt_number),
-                    )
-                } else {
-                    Err(attempt
-                        .preserve(failure.into_in_flight().into(), InFlightCreate::new(error)))
+        let (poll, failure) = match poll {
+            CcOperationPoll::Unissued(attempt) => match failure.retry_without_identifier(config) {
+                Ok((token, poll_after_secs)) => {
+                    return attempt.pending(token.into(), poll_after_secs);
                 }
+                Err(failure) => (CcOperationPoll::Unissued(attempt), failure),
+            },
+            issued => (issued, failure),
+        };
+        let fallback = match &poll {
+            CcOperationPoll::Unissued(_) => None,
+            CcOperationPoll::Issued(issued) => Some(issued.identifier().clone()),
+        };
+        match self
+            .decide_failed_create(resource, config, failure, fallback)
+            .await
+        {
+            FailedCreateDecision::NoResource(failure) => Err(match poll {
+                CcOperationPoll::Unissued(attempt) => attempt.not_created(failure),
+                CcOperationPoll::Issued(issued) => issued.no_resource(failure.into_error()),
+            }),
+            FailedCreateDecision::Record {
+                identifier,
+                observation,
+                error,
+            } => {
+                let issued = match poll {
+                    CcOperationPoll::Unissued(attempt) => {
+                        attempt.issued(identifier.identifier().clone())
+                    }
+                    CcOperationPoll::Issued(issued) => issued,
+                };
+                Err(issued.identifier_reported(identifier, observation, error))
             }
         }
     }
@@ -1496,25 +1454,31 @@ impl AwsccProvider {
         resource: &Resource<impl Sized, NoPlaceholder, AbsoluteBindingAddress, impl Sized>,
         config: &AwsccSchemaConfig,
         issued: I,
-        wait_identifier: AppliedIdentifier,
+        wait_identifier: RecordableCreateIdentifier,
         read_back: Result<ReadOutcome, ReadFailure>,
         poll_request: PollRequest,
     ) -> Result<I::Step, I::Verdict> {
         let completion = self
-            .create_completion_from_read(resource, config, wait_identifier, read_back)
+            .create_completion_from_read(
+                resource,
+                config,
+                wait_identifier.identifier().clone(),
+                read_back,
+            )
             .await;
-        self.finish_issued_completion(issued, completion, poll_request)
+        self.finish_issued_completion(issued, completion, wait_identifier, poll_request)
     }
 
     fn finish_issued_completion<I: CcIssuedCreate>(
         &self,
         issued: I,
         completion: CreateCompletion,
+        proof: RecordableCreateIdentifier,
         poll_request: PollRequest,
     ) -> Result<I::Step, I::Verdict> {
         match poll_request.finality {
             PollFinality::FinalAttempt => {
-                self.finish_issued_terminal(issued, finish_final_read_back(completion))
+                self.finish_issued_terminal(issued, finish_final_read_back(completion), proof)
             }
             PollFinality::Continue => match completion {
                 CreateCompletion::ReadBackPending { continuation, .. } => {
@@ -1523,7 +1487,7 @@ impl AwsccProvider {
                 terminal @ (CreateCompletion::Success { .. }
                 | CreateCompletion::Partial { .. }
                 | CreateCompletion::Failed { .. }) => {
-                    self.finish_issued_terminal(issued, finish_final_read_back(terminal))
+                    self.finish_issued_terminal(issued, finish_final_read_back(terminal), proof)
                 }
             },
         }
@@ -1533,47 +1497,22 @@ impl AwsccProvider {
         &self,
         issued: I,
         completion: ReadBackCompletion,
+        proof: RecordableCreateIdentifier,
     ) -> Result<I::Step, I::Verdict> {
+        let proof = proof.after_completion(&completion);
         match completion {
-            ReadBackCompletion::Success {
-                identifier,
-                attributes,
-            } => issued.succeeded(identifier, attributes),
+            ReadBackCompletion::Success { attributes, .. } => issued.succeeded(proof, attributes),
             ReadBackCompletion::Partial {
-                identifier,
                 attributes,
                 reason,
                 missing_attributes,
-            } => issued.partial(identifier, attributes, reason, missing_attributes),
-            ReadBackCompletion::Failed { identifier, error } => {
+                ..
+            } => issued.partial(proof, attributes, reason, missing_attributes),
+            ReadBackCompletion::Failed { error } => {
                 let (observation, error) = failed_read(error);
-                Err(issued.identifier_reported(identifier, observation, error))
+                Err(issued.identifier_reported(proof, observation, error))
             }
         }
-    }
-
-    async fn failed_issued<I: CcIssuedCreate>(
-        &self,
-        id: &ResourceId,
-        issued: I,
-        error: ProviderError,
-    ) -> I::Verdict {
-        let identifier = issued.identifier().clone();
-        self.failed_issued_as(id, identifier, issued, error).await
-    }
-
-    async fn failed_issued_as<I: CcIssuedCreate>(
-        &self,
-        id: &ResourceId,
-        identifier: AppliedIdentifier,
-        issued: I,
-        error: ProviderError,
-    ) -> I::Verdict {
-        let observation = match self.read_resource(id, &identifier).await {
-            Ok(outcome) => Observation::Read(outcome),
-            Err(read_error) => Observation::ReadFailed(read_error.into_error()),
-        };
-        issued.identifier_reported(identifier, observation, error)
     }
 
     async fn create_completion_from_read(
@@ -1758,8 +1697,10 @@ impl AwsccProvider {
                 if let Err(error) = continuation.validate(&resource.id, resumed.identifier()) {
                     return Err(resumed.preserve(CcCreateToken::ReadBack(continuation), error));
                 }
-                let identifier = continuation.identifier().clone();
-                let read_back = self.read_resource(&resource.id, &identifier).await;
+                let identifier = RecordableCreateIdentifier::after_read_back(&continuation);
+                let read_back = self
+                    .read_resource(&resource.id, identifier.identifier())
+                    .await;
                 return self
                     .finish_resumed_read(
                         resource,
@@ -1784,11 +1725,10 @@ impl AwsccProvider {
                     self.resend_not_issued_create_step(resource, config, token, attempt)
                         .await
                 }
-                CcOperationResume::Issued(resumed) => {
-                    let token = CcCreateToken::from(token);
-                    let poll_after_secs = token.poll_after_secs();
-                    resumed.pending(token, poll_after_secs)
-                }
+                CcOperationResume::Issued(resumed) => Err(resumed.no_resource(
+                    ProviderError::internal("An issued create cannot carry a not-issued token")
+                        .for_resource(resource.id.clone()),
+                )),
             },
             CcCreateOperation::Unconfirmed(token) => match resume {
                 CcOperationResume::Unissued(attempt) => {
@@ -1880,35 +1820,20 @@ impl AwsccProvider {
                 self.recover_expired_resume(resource, config, resume, token, error, poll_request)
                     .await
             }
-            CcCreateStatus::Success { token, identifier } => {
+            CcCreateStatus::Success { token, success } => {
                 self.complete_resumed_success(
                     resource,
                     config,
                     resume,
                     token,
-                    identifier,
+                    success,
                     poll_request,
                 )
                 .await
             }
-            CcCreateStatus::Failed {
-                failure,
-                identifier,
-                error_code,
-                status_message,
-            } => {
-                self.finish_resumed_failure(
-                    resource,
-                    config,
-                    resume,
-                    CreateTerminalFailure {
-                        failure,
-                        identifier,
-                        error_code,
-                        status_message,
-                    },
-                )
-                .await
+            CcCreateStatus::Failed(failure) => {
+                self.finish_resumed_failure(resource, config, resume, failure)
+                    .await
             }
         }
     }
@@ -1919,7 +1844,7 @@ impl AwsccProvider {
         config: &AwsccSchemaConfig,
         resume: CcOperationResume<U, U::Resumed>,
         token: InFlightCreateRequest,
-        token_error: ProviderError,
+        token_error: DeferredCreateError,
         poll_request: PollRequest,
     ) -> Result<U::Step, U::Verdict> {
         let resumed = match resume {
@@ -1928,31 +1853,29 @@ impl AwsccProvider {
                 let Some(identifier) = token.identifier().and_then(|identifier| {
                     applied_identifier(&resource.id, "create", identifier.to_string()).ok()
                 }) else {
-                    return Err(attempt.preserve(token.into(), token_error));
+                    return Err(attempt.preserve(token.into(), token_error.into_error()));
                 };
                 attempt.issued(identifier)
             }
         };
         let identifier = resumed.identifier().clone();
-        match self.read_resource(&resource.id, &identifier).await {
-            Ok(found @ ReadOutcome::Found { .. }) => {
+        match self
+            .decide_unknown_create(resource, config, identifier, token_error)
+            .await
+        {
+            UnknownCreateDecision::Record { identifier, read } => {
                 self.finish_resumed_read(
                     resource,
                     config,
                     resumed,
                     identifier,
-                    Ok(found),
+                    Ok(read),
                     poll_request,
                 )
                 .await
             }
-            // Cloud Control only forgets request tokens after the operation has
-            // finished. A successful absence read is therefore terminal; the
-            // forgotten token can never make progress if it is re-pended.
-            Ok(ReadOutcome::NotFound { .. }) => Err(resumed.no_resource(token_error)),
-            // A read failure does not prove absence, so preserve the accepted
-            // create for a later observation.
-            Err(_) => resumed.pending(token.into(), POLL_AFTER_SECS),
+            UnknownCreateDecision::NoResource(error) => Err(resumed.no_resource(error)),
+            UnknownCreateDecision::Pending => resumed.pending(token.into(), POLL_AFTER_SECS),
         }
     }
 
@@ -1962,18 +1885,15 @@ impl AwsccProvider {
         config: &AwsccSchemaConfig,
         resume: CcOperationResume<U, U::Resumed>,
         token: InFlightCreateRequest,
-        status_identifier: Option<String>,
+        success: CreateSucceeded,
         poll_request: PollRequest,
     ) -> Result<U::Step, U::Verdict> {
-        let status_identifier = status_identifier
-            .and_then(|identifier| applied_identifier(&resource.id, "create", identifier).ok());
+        let status_identifier = token.identifier().and_then(|identifier| {
+            applied_identifier(&resource.id, "create", identifier.to_string()).ok()
+        });
         let (resumed, read_identifier) = match resume {
             CcOperationResume::Unissued(attempt) => {
-                let Some(identifier) = status_identifier.or_else(|| {
-                    token.identifier().and_then(|identifier| {
-                        applied_identifier(&resource.id, "create", identifier.to_string()).ok()
-                    })
-                }) else {
+                let Some(identifier) = status_identifier else {
                     let error = ProviderError::api_error(
                         "Cloud Control reported create success without an identifier",
                     )
@@ -1992,7 +1912,7 @@ impl AwsccProvider {
             resource,
             config,
             resumed,
-            read_identifier,
+            RecordableCreateIdentifier::after_success(success, read_identifier),
             read_back,
             poll_request,
         )
@@ -2004,52 +1924,47 @@ impl AwsccProvider {
         resource: &Resource<impl Sized, NoPlaceholder, AbsoluteBindingAddress, impl Sized>,
         config: &AwsccSchemaConfig,
         resume: CcOperationResume<U, U::Resumed>,
-        failure: CreateTerminalFailure,
+        failure: ClassifiedCreateFailure,
     ) -> Result<U::Step, U::Verdict> {
-        let CreateTerminalFailure {
-            failure,
-            identifier: status_identifier,
-            error_code,
-            status_message,
-        } = failure;
-        let status = failure.status().clone();
-        let already_applied =
-            status_identifier.is_some() || matches!(&resume, CcOperationResume::Issued(_));
-        let error = cloudcontrol_create_failure(
-            &resource.id,
-            &status,
-            error_code.as_ref(),
-            &status_message,
-            already_applied,
-        );
-        let status_identifier = status_identifier
-            .and_then(|identifier| applied_identifier(&resource.id, "create", identifier).ok());
-        match resume {
-            CcOperationResume::Issued(resumed) => {
-                let identifier = status_identifier.unwrap_or_else(|| resumed.identifier().clone());
-                Err(self
-                    .failed_resumed_as(&resource.id, identifier, resumed, error)
-                    .await)
-            }
+        let (resume, failure) = match resume {
             CcOperationResume::Unissued(attempt) => {
-                if let Some(identifier) = status_identifier {
-                    let resumed = attempt.issued(identifier.clone());
-                    Err(self
-                        .failed_resumed_as(&resource.id, identifier, resumed, error)
-                        .await)
-                } else if matches!(failure.status(), OperationStatus::Failed)
-                    && handler_failure_retryable(&status_message)
-                    && failure.attempt() < create_max_attempts(config)
-                {
-                    let attempt_number = failure.attempt();
-                    attempt.resend().pending(
-                        failure.retry_after_terminal_failure().into(),
-                        Sent::AllRequestAttributes,
-                        create_retry_delay(attempt_number),
-                    )
-                } else {
-                    Err(attempt.preserve(failure.into_in_flight().into(), error))
+                match failure.retry_without_identifier(config) {
+                    Ok((token, poll_after_secs)) => {
+                        return attempt.resend().pending(
+                            token.into(),
+                            Sent::AllRequestAttributes,
+                            poll_after_secs,
+                        );
+                    }
+                    Err(failure) => (CcOperationResume::Unissued(attempt), failure),
                 }
+            }
+            issued => (issued, failure),
+        };
+        let fallback = match &resume {
+            CcOperationResume::Unissued(_) => None,
+            CcOperationResume::Issued(resumed) => Some(resumed.identifier().clone()),
+        };
+        match self
+            .decide_failed_create(resource, config, failure, fallback)
+            .await
+        {
+            FailedCreateDecision::NoResource(failure) => Err(match resume {
+                CcOperationResume::Unissued(attempt) => attempt.not_created(failure),
+                CcOperationResume::Issued(resumed) => resumed.no_resource(failure.into_error()),
+            }),
+            FailedCreateDecision::Record {
+                identifier,
+                observation,
+                error,
+            } => {
+                let resumed = match resume {
+                    CcOperationResume::Unissued(attempt) => {
+                        attempt.issued(identifier.identifier().clone())
+                    }
+                    CcOperationResume::Issued(resumed) => resumed,
+                };
+                Err(resumed.identifier_reported(identifier, observation, error))
             }
         }
     }
@@ -2059,18 +1974,24 @@ impl AwsccProvider {
         resource: &Resource<impl Sized, NoPlaceholder, AbsoluteBindingAddress, impl Sized>,
         config: &AwsccSchemaConfig,
         resumed: R,
-        wait_identifier: AppliedIdentifier,
+        wait_identifier: RecordableCreateIdentifier,
         read_back: Result<ReadOutcome, ReadFailure>,
         poll_request: PollRequest,
     ) -> Result<R::Step, R::Verdict> {
         let completion = self
-            .create_completion_from_read(resource, config, wait_identifier, read_back)
+            .create_completion_from_read(
+                resource,
+                config,
+                wait_identifier.identifier().clone(),
+                read_back,
+            )
             .await;
         match poll_request.finality {
             PollFinality::FinalAttempt => self.finish_resumed_terminal(
                 &resource.id,
                 resumed,
                 finish_final_read_back(completion),
+                wait_identifier,
             ),
             PollFinality::Continue => match completion {
                 CreateCompletion::ReadBackPending { continuation, .. } => {
@@ -2082,6 +2003,7 @@ impl AwsccProvider {
                     &resource.id,
                     resumed,
                     finish_final_read_back(terminal),
+                    wait_identifier,
                 ),
             },
         }
@@ -2092,41 +2014,29 @@ impl AwsccProvider {
         id: &ResourceId,
         resumed: R,
         completion: ReadBackCompletion,
+        proof: RecordableCreateIdentifier,
     ) -> Result<R::Step, R::Verdict> {
+        let proof = proof.after_completion(&completion);
         match completion {
-            ReadBackCompletion::Success {
-                identifier,
-                attributes,
-            } => {
-                let state =
-                    AppliedState::from_identifier(id.clone(), identifier.clone(), attributes);
-                resumed.completed(identifier, state)
+            ReadBackCompletion::Success { attributes, .. } => {
+                let state = AppliedState::from_identifier(
+                    id.clone(),
+                    proof.identifier().clone(),
+                    attributes,
+                );
+                resumed.completed(proof, state)
             }
             ReadBackCompletion::Partial {
-                identifier,
                 attributes,
                 reason,
                 missing_attributes,
-            } => resumed.partial(identifier, attributes, reason, missing_attributes),
-            ReadBackCompletion::Failed { identifier, error } => {
+                ..
+            } => resumed.partial(proof, attributes, reason, missing_attributes),
+            ReadBackCompletion::Failed { error } => {
                 let (observation, error) = failed_read(error);
-                Err(resumed.identifier_reported(identifier, observation, error))
+                Err(resumed.identifier_reported(proof, observation, error))
             }
         }
-    }
-
-    async fn failed_resumed_as<R: CcResumedCreate>(
-        &self,
-        id: &ResourceId,
-        identifier: AppliedIdentifier,
-        resumed: R,
-        error: ProviderError,
-    ) -> R::Verdict {
-        let observation = match self.read_resource(id, &identifier).await {
-            Ok(outcome) => Observation::Read(outcome),
-            Err(read_error) => Observation::ReadFailed(read_error.into_error()),
-        };
-        resumed.identifier_reported(identifier, observation, error)
     }
 
     pub(crate) async fn drive_native_resume(
@@ -2466,10 +2376,7 @@ impl AwsccProvider {
                 carina_core::provider_text::ProviderDiagnostic::new(reason),
                 missing_attributes.into(),
             )),
-            ReadBackCompletion::Failed {
-                identifier: _,
-                error,
-            } => OperationStep::Verdict(error),
+            ReadBackCompletion::Failed { error } => OperationStep::Verdict(error),
         }
     }
 
@@ -2738,7 +2645,7 @@ fn token_identifier(id: &ResourceId, token: &CcCreateOperation) -> Option<Applie
         .and_then(|identifier| applied_identifier(id, "create", identifier.to_string()).ok())
 }
 
-fn create_max_attempts(config: &AwsccSchemaConfig) -> u32 {
+pub(super) fn create_max_attempts(config: &AwsccSchemaConfig) -> u32 {
     config
         .schema
         .as_schema()
@@ -2747,33 +2654,46 @@ fn create_max_attempts(config: &AwsccSchemaConfig) -> u32 {
         .unwrap_or(super::CREATE_RETRY_MAX_ATTEMPTS)
 }
 
-fn create_retry_delay(attempt: u32) -> u32 {
+pub(super) fn create_retry_delay(attempt: u32) -> u32 {
     let delay = super::CREATE_RETRY_INITIAL_DELAY_SECS
         .saturating_mul(2_u64.saturating_pow(attempt))
         .min(super::CREATE_RETRY_MAX_DELAY_SECS);
     u32::try_from(delay).unwrap_or(u32::MAX)
 }
 
-fn handler_failure_retryable(status_message: &str) -> bool {
+pub(super) fn handler_failure_retryable(status_message: &str) -> bool {
     AwsccProvider::is_retryable_status_message(status_message)
 }
 
-fn cloudcontrol_create_failure(
+pub(super) fn cloudcontrol_create_failure(
     id: &ResourceId,
     status: &OperationStatus,
     error_code: Option<&HandlerErrorCode>,
     status_message: &str,
     already_applied: bool,
+    conflict: Option<CreateOwnershipConflict>,
 ) -> ProviderError {
-    let retryability = if already_applied {
+    // Retrying an unowned create would replace this remediation with the next
+    // operation's AlreadyExists verdict, so handler retry hints cannot apply.
+    let retryability = if already_applied || conflict.is_some() {
         Retryability::Unclassified
     } else {
         cloudcontrol_failure_retryability(OperationKind::Create, error_code, status_message)
     };
-    let mut error = ProviderError::api_error(format!(
+    let message = format!(
         "Cloud Control create ended with {}: {status_message}",
         status.as_str()
-    ))
+    );
+    let mut error = match conflict {
+        Some(conflict) => ProviderError::api_error_caused_by(
+            "Cloud Control create failed",
+            CloudControlOperationFailure::CreateNotOwned {
+                status_message: message,
+                conflict,
+            },
+        ),
+        None => ProviderError::api_error(message),
+    }
     .for_resource(id.clone())
     .with_operation("cloudcontrol.CreateResource")
     .with_retryability(retryability);
@@ -2818,17 +2738,14 @@ fn classify_read_back<A>(
     observed_attributes: impl Fn(BTreeMap<String, SnapshotValue>) -> ProviderResult<BTreeMap<String, A>>,
 ) -> ReadBackObservation<A> {
     if let Err(error) = validate_declarations(id, config) {
-        return ReadBackObservation::Incomplete(CreateCompletion::Failed { identifier, error });
+        return ReadBackObservation::Incomplete(CreateCompletion::Failed { error });
     }
     let (attributes, missing, reason, transience) = match read {
         Ok(ReadOutcome::Found { state }) => {
             let attributes = match observed_attributes(state.into_parts().2) {
                 Ok(attributes) => attributes,
                 Err(error) => {
-                    return ReadBackObservation::Incomplete(CreateCompletion::Failed {
-                        identifier,
-                        error,
-                    });
+                    return ReadBackObservation::Incomplete(CreateCompletion::Failed { error });
                 }
             };
             let missing = ReadBackRequirements::declared(config).missing(&attributes);
@@ -2873,7 +2790,6 @@ fn classify_read_back<A>(
                         Ok(attributes) => attributes,
                         Err(error) => {
                             return ReadBackObservation::Incomplete(CreateCompletion::Failed {
-                                identifier,
                                 error,
                             });
                         }
@@ -2923,7 +2839,6 @@ fn incomplete_read_back<A>(
         Ok(missing) => missing,
         Err(error) => {
             return CreateCompletion::Failed {
-                identifier,
                 error: ProviderError::internal_caused_by(
                     "invalid read-back missing attributes",
                     std::io::Error::other(error),
@@ -2999,10 +2914,7 @@ fn add_update_confirmation(
                 reason,
                 missing_attributes,
             },
-            Err(error) => CreateCompletion::Failed {
-                identifier: continuation.identifier().clone(),
-                error,
-            },
+            Err(error) => CreateCompletion::Failed { error },
         },
         CreateCompletion::Partial {
             identifier,
@@ -3016,7 +2928,7 @@ fn add_update_confirmation(
                 reason,
                 missing_attributes,
             },
-            Err(error) => CreateCompletion::Failed { identifier, error },
+            Err(error) => CreateCompletion::Failed { error },
         },
         terminal @ (CreateCompletion::Success { .. } | CreateCompletion::Failed { .. }) => terminal,
     }
@@ -3292,9 +3204,8 @@ mod tests {
     use super::*;
     use carina_core::protocol_convert;
     use carina_core::provider::{
-        AppliedIdentifier, CreateFailureKind, CreateObservation, CreateOutcome, CreateOutcomeKind,
-        Observation, PatchOp, PersistedAttributes, RawSavedAttrs, ReadOutcome, UnobservedReason,
-        UpdateOutcomeKind,
+        AppliedIdentifier, CreateFailureKind, CreateOutcome, CreateOutcomeKind, Observation,
+        PatchOp, PersistedAttributes, RawSavedAttrs, ReadOutcome, UpdateOutcomeKind,
     };
     use carina_core::resource::DeferredValue;
     use carina_core::schema::{AttributeSchema, AttributeType, ResourceSchema, SchemaRegistry};
@@ -3346,6 +3257,7 @@ mod tests {
                     code.as_ref(),
                     message,
                     already_applied,
+                    None,
                 )
                 .into_host_for_test();
                 assert_eq!(error.is_transient(), !already_applied);
@@ -3913,7 +3825,7 @@ mod tests {
 
         fn succeeded(
             self,
-            _identifier: AppliedIdentifier,
+            _identifier: RecordableCreateIdentifier,
             _attributes: BTreeMap<String, Value>,
         ) -> Result<Self::Step, Self::Verdict> {
             Ok(())
@@ -3921,7 +3833,7 @@ mod tests {
 
         fn partial(
             self,
-            _identifier: AppliedIdentifier,
+            _identifier: RecordableCreateIdentifier,
             _attributes: BTreeMap<String, Value>,
             _reason: ProviderError,
             _missing_attributes: NonEmptyAttributeNames,
@@ -3931,7 +3843,7 @@ mod tests {
 
         fn identifier_reported(
             self,
-            _identifier: AppliedIdentifier,
+            _identifier: RecordableCreateIdentifier,
             _observation: Observation,
             error: ProviderError,
         ) -> Self::Verdict {
@@ -4261,7 +4173,6 @@ mod tests {
     #[derive(Debug)]
     struct IamRoleCreateCloudControlService {
         read_mode: IamRoleReadMode,
-        wait_succeeds: bool,
         saw_create_resource: AtomicBool,
         saw_get_resource: AtomicBool,
     }
@@ -4273,13 +4184,12 @@ mod tests {
             } else {
                 IamRoleReadMode::WithoutRoleName
             };
-            Self::with_read_mode(read_mode, true)
+            Self::with_read_mode(read_mode)
         }
 
-        fn with_read_mode(read_mode: IamRoleReadMode, wait_succeeds: bool) -> Arc<Self> {
+        fn with_read_mode(read_mode: IamRoleReadMode) -> Arc<Self> {
             Arc::new(Self {
                 read_mode,
-                wait_succeeds,
                 saw_create_resource: AtomicBool::new(false),
                 saw_get_resource: AtomicBool::new(false),
             })
@@ -4317,13 +4227,9 @@ mod tests {
                             r#"{"ProgressEvent":{"RequestToken":"iam-role-token"}}"#,
                         )
                     }
-                    "GetResourceRequestStatus" if self.wait_succeeds => MockResponse::json(
-                        200,
-                        r#"{"ProgressEvent":{"RequestToken":"iam-role-token","OperationStatus":"SUCCESS","Identifier":"flow-log-role"}}"#,
-                    ),
                     "GetResourceRequestStatus" => MockResponse::json(
                         200,
-                        r#"{"ProgressEvent":{"RequestToken":"iam-role-token","OperationStatus":"FAILED","Identifier":"flow-log-role","StatusMessage":"post-create validation failed"}}"#,
+                        r#"{"ProgressEvent":{"RequestToken":"iam-role-token","OperationStatus":"SUCCESS","Identifier":"flow-log-role"}}"#,
                     ),
                     "GetResource" => {
                         self.saw_get_resource.store(true, Ordering::SeqCst);
@@ -5803,34 +5709,41 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn create_resource_reports_identifier_when_failed_identifier_read_fails() {
-        let service = PartialCreateCloudControlService::new(false);
-        let provider = provider_with_partial_create_service(service.clone()).await;
-
-        let failure = create_with_final_read_back(&provider, partial_create_bucket_resource())
-            .await
-            .expect_err("a terminal CloudControl failure must remain a failure");
-
-        let CreateFailureKind::IdentifierReported { identified, error } = failure.into_kind()
-        else {
-            panic!("an identifier from a failed create must be classified as identifier-reported");
-        };
-        assert!(
-            service.saw_get_resource.load(Ordering::SeqCst),
-            "provider must retry read with the identifier from failed progress"
-        );
-        assert_eq!(identified.identifier().as_str(), "partial-bucket");
-        assert!(matches!(
-            identified.observation(),
-            CreateObservation::Unobserved(UnobservedReason::ReadFailed(_))
-        ));
-        assert!(
-            error
-                .clone()
-                .into_host_for_test()
-                .to_string()
-                .contains("post-create read denied")
-        );
+    async fn create_resource_does_not_record_an_unwitnessed_failed_bucket() {
+        for read_succeeds in [false, true] {
+            let service = PartialCreateCloudControlService::new(read_succeeds);
+            let provider = provider_with_partial_create_service(service.clone()).await;
+            let failure = create_with_final_read_back(&provider, partial_create_bucket_resource())
+                .await
+                .unwrap_err();
+            let CreateFailureKind::NoResource(error) = failure.into_kind() else {
+                panic!("an echoed bucket name without evidence must leave no resource");
+            };
+            let text = error.into_host_for_test().to_string();
+            assert!(text.contains("post-create read denied"), "{text}");
+            if read_succeeds {
+                for expected in [
+                    "partial-bucket",
+                    "no evidence",
+                    "not recorded in state",
+                    "remove the conflicting resource, or import it",
+                ] {
+                    assert!(text.contains(expected), "{text}");
+                }
+            } else {
+                assert!(
+                    text.contains(concat!(
+                        "the failed create reported identifier `partial-bucket`, ",
+                        "but its existence could not be checked and this create has no evidence ",
+                        "of having created it, so it was not recorded in state\n",
+                        "  remediation: if it exists, remove the conflicting resource, or import it"
+                    )),
+                    "{text}"
+                );
+            }
+            assert!(service.saw_create_resource.load(Ordering::SeqCst));
+            assert!(service.saw_get_resource.load(Ordering::SeqCst));
+        }
     }
 
     #[tokio::test(start_paused = true)]
@@ -5854,33 +5767,6 @@ mod tests {
                 .reason()
                 .to_string()
                 .starts_with("read error: Failed to get resource")
-        );
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn create_resource_reports_identifier_when_failed_identifier_read_succeeds() {
-        let service = PartialCreateCloudControlService::new(true);
-        let provider = provider_with_partial_create_service(service.clone()).await;
-
-        let failure = create_with_final_read_back(&provider, partial_create_bucket_resource())
-            .await
-            .expect_err("read-back must not turn a terminal CloudControl failure into success");
-
-        let CreateFailureKind::IdentifierReported { identified, .. } = failure.into_kind() else {
-            panic!("an identifier from a failed create must be classified as identifier-reported");
-        };
-        assert!(
-            service.saw_get_resource.load(Ordering::SeqCst),
-            "provider must retry read with the identifier from failed progress"
-        );
-        assert_eq!(identified.identifier().as_str(), "partial-bucket");
-        let CreateObservation::Observed(state) = identified.observation() else {
-            panic!("successful read-back must be retained as the failure observation");
-        };
-        assert_eq!(state.identifier().as_str(), "partial-bucket");
-        assert!(
-            state.attributes().get("bucket_name").is_none(),
-            "the observation must preserve the read result instead of merging sent values"
         );
     }
 
@@ -6010,6 +5896,7 @@ mod tests {
         let CreateCompletion::ReadBackPending {
             attributes,
             missing_attributes,
+            continuation,
             ..
         } = &completion
         else {
@@ -6020,6 +5907,7 @@ mod tests {
             Some(&test_string("flow-log-role"))
         );
         assert_eq!(missing_attributes.as_slice(), ["arn"]);
+        let proof = RecordableCreateIdentifier::after_read_back(continuation);
         let issued =
             carina_core::test_utils::provider_text::create_attempt_for_test(resource.id.clone())
                 .issued(identifier, Sent::AllRequestAttributes);
@@ -6027,6 +5915,7 @@ mod tests {
             .finish_issued_completion(
                 issued,
                 completion,
+                proof,
                 PollRequest {
                     finality: PollFinality::Continue,
                 },
@@ -6152,7 +6041,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn create_iam_role_returns_partial_success_when_post_create_read_is_not_found() {
         let cloudcontrol =
-            IamRoleCreateCloudControlService::with_read_mode(IamRoleReadMode::NotFound, true);
+            IamRoleCreateCloudControlService::with_read_mode(IamRoleReadMode::NotFound);
         let sts = CallerIdentityService::new();
         let provider =
             provider_with_iam_role_create_service(cloudcontrol.clone(), sts.clone()).await;
@@ -6184,34 +6073,6 @@ mod tests {
             diagnostic.missing_attributes(),
             schema_attribute_names("iam.Role")
         );
-        assert!(
-            !sts.saw_get_caller_identity.load(Ordering::SeqCst),
-            "not_found read-back must stop before ARN synthesis"
-        );
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn create_iam_role_reports_identifier_when_failed_create_read_back_is_not_found() {
-        let cloudcontrol =
-            IamRoleCreateCloudControlService::with_read_mode(IamRoleReadMode::NotFound, false);
-        let sts = CallerIdentityService::new();
-        let provider =
-            provider_with_iam_role_create_service(cloudcontrol.clone(), sts.clone()).await;
-
-        let failure = create_with_final_read_back(&provider, iam_role_resource(true))
-            .await
-            .expect_err("a terminal CloudControl failure must remain a failure");
-
-        let CreateFailureKind::IdentifierReported { identified, .. } = failure.into_kind() else {
-            panic!("an identifier from a failed create must be classified as identifier-reported");
-        };
-        assert!(cloudcontrol.saw_create_resource.load(Ordering::SeqCst));
-        assert!(cloudcontrol.saw_get_resource.load(Ordering::SeqCst));
-        assert_eq!(identified.identifier().as_str(), "flow-log-role");
-        assert!(matches!(
-            identified.observation(),
-            CreateObservation::Unobserved(UnobservedReason::NotFound)
-        ));
         assert!(
             !sts.saw_get_caller_identity.load(Ordering::SeqCst),
             "not_found read-back must stop before ARN synthesis"

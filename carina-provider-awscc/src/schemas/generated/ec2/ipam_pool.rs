@@ -264,7 +264,7 @@ pub fn ec2_ipam_pool_config() -> AwsccSchemaConfig {
     AwsccSchemaConfig {
         aws_type_name: "AWS::EC2::IPAMPool",
         resource_type_name: "ec2.IpamPool",
-        primary_identifier: &[crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "IpamPoolId", dsl_name: "ipam_pool_id" }],
+        primary_identifier: &[crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "IpamPoolId", dsl_name: "ipam_pool_id", origin: crate::schemas::config::IdentifierOrigin::ServiceIssued }],
         exclusive_groups: &[],
         tags: Some(TagsProperty { provider_name: "Tags", wire: TagsWire::KeyValueList }),
         await_on_read_back: vec![],

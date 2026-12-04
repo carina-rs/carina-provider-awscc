@@ -39,6 +39,135 @@ DSL naming, default_tags support, wire metadata, guards and both renderers consu
 this TagShape judgement. Its admitted map contains the resolved string leaves,
 collection bounds and source provenance. Rendering does not walk tag schemas again.
 
+## Create identifier ownership
+
+The generated primary identifier metadata in
+[config.rs](carina-provider-awscc/src/schemas/config.rs) preserves CFN component
+order, provider and DSL names. IdentifierOrigin has two variants: ServiceIssued
+and CallerDetermined. Only explicit (CFN type, attribute) entries in
+service_issued_primary_identifiers in
+[codegen.rs](carina-provider-awscc/src/bin/codegen.rs) become ServiceIssued.
+Every other component is CallerDetermined, including read-only components and
+settable names omitted from a request. No consumer needs to distinguish writable
+identifiers from identifiers derived from caller inputs.
+
+W1 is the sole ownership evidence: the type's generated config has at least one
+allow-listed primaryIdentifier component. Resource attributes do not participate.
+Review both caller keys and other ways identical settings could return an
+existing resource; a generated identifier or a read-only schema flag is
+insufficient. The structural reasons and behavior claims in the tables below are
+not measured on AWS.
+
+The allow-list contains exactly seven components across seven types:
+
+| ServiceIssued identifier | Caller input and structural reason |
+| --- | --- |
+| `AWS::EC2::VPC.VpcId` | CIDR/IPAM pool, tenancy, DNS flags, tags; any number of VPCs may share them. |
+| `AWS::EC2::InternetGateway.InternetGatewayId` | Only tags; none identifies a gateway. |
+| `AWS::EC2::RouteTable.RouteTableId` | VpcId and tags; a VPC holds many route tables. |
+| `AWS::EC2::TransitGateway.Id` | Options (ASN, flags), description, tags, AssociationDefaultRouteTableId, PropagationDefaultRouteTableId, TransitGatewayCidrBlocks. None is believed to be a key that makes create return an existing resource; not measured on AWS. |
+| `AWS::EC2::IPAM.IpamId` | Operating regions, tier, description, tags; nothing identifies an IPAM. A second IPAM is stopped by a quota, not by a key. |
+| `AWS::EC2::IPAMPool.IpamPoolId` | Scope, address family, locale, source pool, tags, SourceResource, ProvisionedCidrs; a scope can hold many pools with the same settings. None is believed to be a key that makes create return an existing resource; not measured on AWS. |
+| `AWS::KMS::Key.KeyId` | Key spec/usage, policy, description, tags; none is unique. |
+
+These 18 types are excluded from the allow-list and are CallerDetermined:
+
+| Identifier | Existing-resource match or insufficient evidence |
+| --- | --- |
+| `AWS::EC2::VPNGateway.VPNGatewayId` | CreateVpnGateway may return an existing unattached gateway with identical parameters. Settings that are not a key can still match an existing resource. |
+| `AWS::EC2::Subnet.SubnetId` | (VpcId, CidrBlock) is unique. Duplicate rejection rather than reuse is a behavior claim; first candidate to include once measured. |
+| `AWS::EC2::NatGateway.NatGatewayId` | AllocationId can back only one NAT gateway; second candidate to include once measured. |
+| `AWS::EC2::EIP.PublicIp` / `AllocationId` | Address + PublicIpv4Pool or TransferAddress can name a specific address. |
+| `AWS::EC2::EgressOnlyInternetGateway.Id` | The sole input VpcId may act as a key. |
+| `AWS::EC2::TransitGatewayAttachment.Id` | (TransitGatewayId, VpcId) is unique. |
+| `AWS::EC2::VPCEndpoint.Id` | (VpcId, ServiceName) can be unique because of private DNS or gateway endpoint conflicts. |
+| `AWS::EC2::FlowLog.Id` | (ResourceId, TrafficType, destination) is unique. |
+| `AWS::ElasticLoadBalancingV2::Listener.ListenerArn` | (LoadBalancerArn, Port) is unique; CreateListener is idempotent for the same settings. |
+| `AWS::CloudFront::Distribution.Id` | Aliases (CNAMEs) are globally unique. |
+| `AWS::CloudFront::OriginAccessControl.Id` | Name is unique. |
+| `AWS::CloudFront::ResponseHeadersPolicy.Id` | Name is unique. |
+| `AWS::IdentityStore::Group.GroupId` | DisplayName is unique in the identity store. |
+| `AWS::IdentityStore::GroupMembership.MembershipId` | (GroupId, MemberId) is unique. |
+| `AWS::Organizations::Account.AccountId` | Email is unique. |
+| `AWS::Route53::HostedZone.Id` | Name is caller-chosen; a private zone conflicts on (Name, VPC). |
+| `AWS::SSO::PermissionSet.PermissionSetArn` | (InstanceArn, Name) is unique. |
+| `AWS::WAFv2::WebACL.Id` | (Name, Scope) is unique. |
+
+Other excluded identifiers retain reason comments beside the allow-list:
+
+| Identifier | Existing-resource match or insufficient evidence |
+| --- | --- |
+| `AWS::ElasticLoadBalancingV2::LoadBalancer.LoadBalancerArn` | The same name and settings can return the existing load balancer, including its generated ARN suffix. |
+| `AWS::ElasticLoadBalancingV2::TargetGroup.TargetGroupArn` | The same name and settings can return the existing target group ARN. |
+| `AWS::SNS::Subscription.Arn` | The same topic/protocol/endpoint can return the existing subscription ARN. |
+| `AWS::EC2::SubnetRouteTableAssociation.Id` | An already associated subnet/route table pair may return the existing association ID. |
+| `AWS::EC2::VPCPeeringConnection.Id` | A duplicate request for the same VPC pair may return the existing connection. |
+| `AWS::SNS::Topic.TopicArn` | TopicArn embeds TopicName; CreateTopic returns an existing same-name topic. |
+| `AWS::IAM::OIDCProvider.Arn` | Url identifies the provider; Arn embeds its URL host. |
+| `AWS::CloudFront::Function.FunctionARN` | FunctionARN embeds the request's Name. |
+| `AWS::EC2::Route.CidrBlock` | Destinations determine CidrBlock. |
+| `AWS::EC2::VPCGatewayAttachment.AttachmentType` | InternetGatewayId versus VpnGatewayId determines AttachmentType. |
+| `AWS::Budgets::Budget.Id` | The schema does not establish issuance independent of the request. |
+| `AWS::Organizations::Organization.Id` | Its pattern does not establish independence from an existing organization. |
+| `AWS::SSO::Instance.InstanceArn` | The schema does not exclude returning an existing instance's ARN. |
+| `AWS::EC2::SecurityGroup.Id` | Id may be GroupName in the default VPC. |
+| `AWS::EC2::SecurityGroupIngress.Id` / `SecurityGroupEgress.Id` | The schema does not establish independence from the rule tuple. |
+
+Review every changed or new primary identifier. The codegen tests require each
+allow-list entry to name a cached, declared, read-only primaryIdentifier component
+and require new components to default to CallerDetermined. Every component of a
+composite identifier is classified separately.
+
+[create_ownership.rs](carina-provider-awscc/src/provider/create_ownership.rs)
+implements one ownership decision shared by poll, resume, expired-token recovery
+and issued poll send errors. There is no pre-create GetResource. No ownership fields
+are persisted: not-issued tokens contain phase, attempt, client_token and
+poll_after_secs; unconfirmed tokens add resends; in-flight tokens contain phase,
+request, attempt, optional identifier and poll_after_secs. Read-back tokens contain
+phase, identifier and resource_type. These shapes and defaults equal main's.
+
+| Outcome | W1 | Observation and result |
+| --- | --- | --- |
+| Class A: AlreadyExists, including CANCEL_COMPLETE and any resend | Either | No read, no record, no resend. Preserve code and status message; ownership remediation requires an identifier from the event or issued handle. Without one, leave the plain failure with its existing retryability. |
+| Other failure, no identifier in the event or issued handle | Either | Resend only for FAILED with a retryable message and attempts remaining; otherwise no resource. CANCEL_COMPLETE never resends. Never preserve a terminal request as in flight. |
+| Class B: refused, identifier known | Yes | Read: found records; not found leaves no resource; read error records the failed observation. |
+| Class C: uncertain, identifier known | Yes | Read and record every observation, including absence or a read failure. |
+| Other failure, identifier known | No | Read: found or read error leaves no resource with ownership remediation; not found leaves a plain failure. For a throttling-type message, NotFound is Transient: nothing exists, so the plain failure's classification applies. Main recorded this cell. |
+| Expired request token, identifier known | Yes | Found completes; not found leaves no resource; read error stays pending. |
+| Expired request token, identifier known | No | Found leaves no resource with ownership remediation; not found leaves no resource; read error stays pending. |
+| Expired token, no identifier | Either | Stays pending (poll) / preserved (resume), unchanged from main. |
+
+Class B covers InvalidRequest, NotFound, AccessDenied, InvalidCredentials,
+ServiceLimitExceeded, ResourceConflict, NotUpdatable and UnauthorizedTaggingOperation.
+Class C covers the remaining codes, absent/future codes and CANCEL_COMPLETE other
+than AlreadyExists. An issued handle with a not-issued token is rejected without
+sending or recording. An issued unconfirmed poll applies the ownership decision to
+errors returned by send_unconfirmed_create; desired-state build errors preserve the
+pending token. An issued unconfirmed resume only re-pends the unchanged token; the next poll
+sends the request.
+
+The three ownership errors name the identifier and are never transient:
+
+- AlreadyExists with a known identifier says the resource already exists and
+  was not created by this request, with removal or import as remediation.
+- A found resource without W1 says it exists, but this create has no evidence of
+  having created it, with removal or import as remediation.
+- A read failure without W1 says the create reported the identifier but existence
+  could not be checked, with removal or import if the resource exists.
+
+A plain failure with nothing known to exist keeps its existing retryability.
+SUCCESS and read-back continuations retain their existing authority. The native
+and WASM adapters require RecordableCreateIdentifier for succeeded, partial,
+completed and identifier_reported; only SUCCESS, a read-back continuation, or the
+ownership decision with W1 can construct it.
+
+Regenerate from the committed cache when changing this metadata:
+
+```bash
+./carina-provider-awscc/scripts/generate-schemas.sh --from-cache-only
+./scripts/generate-docs.sh --from-cache-only
+```
+
 ## SDK Access
 
 The codegen binary and generated schemas do not construct SDK clients. The
