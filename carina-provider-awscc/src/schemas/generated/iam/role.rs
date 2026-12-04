@@ -122,7 +122,7 @@ pub fn iam_role_config() -> AwsccSchemaConfig {
     AwsccSchemaConfig {
         aws_type_name: "AWS::IAM::Role",
         resource_type_name: "iam.Role",
-        primary_identifier: &[crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "RoleName", dsl_name: "role_name", origin: crate::schemas::config::IdentifierOrigin::Request }],
+        primary_identifier: &[crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "RoleName", dsl_name: "role_name", origin: crate::schemas::config::IdentifierOrigin::CallerDetermined }],
         exclusive_groups: &[],
         tags: Some(TagsProperty { provider_name: "Tags", wire: TagsWire::KeyValueList }),
         await_on_read_back: vec![const { crate::schemas::config::ReadBackAttribute::new("arn") }],

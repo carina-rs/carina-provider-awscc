@@ -109,62 +109,44 @@ cargo run --bin codegen -- <schema-path>
 
 ### Failed-create ownership
 
-Review primaryIdentifier origins when generating or changing a resource. Follow
-[Create identifier ownership](CODEGEN.md#create-identifier-ownership). New
-read-only identifier components default to RequestDerived and supply no ownership
-evidence. Only explicit (CFN type, attribute) entries in
-service_issued_primary_identifiers in
-[codegen.rs](carina-provider-awscc/src/bin/codegen.rs) are ServiceIssued. An entry
-is allowed only when the caller supplies nothing at create that is a natural key
-or a unique tuple, leaving nothing an idempotent or duplicate-detecting create
-could match to an existing resource. All other read-only identifiers remain
-RequestDerived without evidence. Each entry's comment states the caller inputs
-and why none is a key, ending with `not measured on AWS`. Identifier shape, a
-generated suffix, or documentation claiming duplicate rejection is insufficient.
-The codegen test rejects entries that no longer name a cached read-only primary
-identifier component. The allow-list replaces the identifier snapshot.
+Review primaryIdentifier ownership when generating or changing a resource. Follow
+[Create identifier ownership](CODEGEN.md#create-identifier-ownership). Only the
+seven explicit (CFN type, attribute) entries in service_issued_primary_identifiers
+in [codegen.rs](carina-provider-awscc/src/bin/codegen.rs) supply evidence (W1).
+Generated IdentifierOrigin has two variants: ServiceIssued and CallerDetermined.
+New components default to CallerDetermined, including read-only identifiers.
+Evidence depends only on the generated config; supplied or omitted attributes,
+generated names, echoed identifiers and issued handles supply no evidence.
+There is no pre-create read or persisted ownership evidence. Create tokens retain
+main's field layout in every phase, including the read-back continuation.
 
-A FAILED/CANCEL_COMPLETE identifier or an issued handle alone does not authorize
-state recording. The provider requires a service-issued identifier component
-(W1), an omitted Request component (W1), or a matching not-found pre-read (W2).
-For eligible supplied Request identifiers, perform one best-effort pre-read
-immediately before sending each fresh client token, including resends after a
-terminal failure. W2 contains the identifier and that client token; only the
-same token may use it as ownership evidence. Never-sent tokens carry no usable
-W2. Unconfirmed resends keep the same client token and W2 without another pre-read.
-Read errors or malformed responses supply no witness and still allow sending.
-A found pre-read before the first send also allows sending.
+The allow-list contains VPC.VpcId, InternetGateway.InternetGatewayId,
+RouteTable.RouteTableId, TransitGateway.Id, IPAM.IpamId, IPAMPool.IpamPoolId and
+KMS Key.KeyId. Review the caller inputs for keys, unique tuples and other ways a
+create could match an existing resource. VPNGateway is excluded because
+CreateVpnGateway may return an existing unattached gateway with identical
+parameters. CODEGEN.md lists the retained and removed types with their structural
+reasons and measurement limits. The codegen test requires every entry to name a
+cached read-only primaryIdentifier component.
 
-A retry may carry the previous terminal attempt's W2 only as PriorSendWitness.
-If its pre-read finds the same identifier, record that found observation without
-sending another CreateResource: the earlier attempt failed, but the resource now
-exists and was absent before that attempt. Without a matching prior witness,
-a found pre-read still allows the resend. PriorSendWitness cannot authorize
-recording after the new token's own failure.
+AlreadyExists is class A for FAILED and CANCEL_COMPLETE on every attempt: no
+read, no recording and no resend. Preserve its code and status message. Offer
+removal or import only when an identifier is known from the event or issued
+handle; without one, leave the plain failure with its existing retryability.
+For other terminal failures with an identifier, read once through the normal
+read path. With W1, refused failures (class B) record found or failed reads;
+uncertain failures (class C) record every observation. Without W1, found or failed
+reads leave no resource and explain removal or import; not found leaves the plain
+failure. The three ownership remediations are never transient. A plain failure
+keeps its existing retryability.
 
-AlreadyExists is class A for both FAILED and CANCEL_COMPLETE: it leaves no
-resource and performs no failure read, including after a resend and with W1 or
-W2. Keep its identifier for an error that states it already exists and was not
-created by this request, with removal or import as remediation. Preserve the
-AlreadyExists code and status message. Without ownership evidence, a found
-failure read also names the identifier and offers removal or import; a read
-error states that existence could not be checked and offers removal or import
-if the resource exists. A not-found read may keep the plain failure text.
-Unrecorded failures with a known identifier and class A failures are never
-transient. When another terminal failure omits the identifier and no retry is
-scheduled, use that failed token's W2 identifier for one recovery read; record
-only if found.
-An absent or failed recovery read leaves no resource. Terminal failures without
-identifiers must not be preserved as in-flight requests. Keep the poll, resume,
-expired-token, and issued send-failure paths on the shared ownership decision.
-Tokens from main without witness fields remain readable without W2.
-
-The allow-list contains eight components across eight types. Every read-only
-component of a composite identifier needs its own entry to be ServiceIssued.
-Keep one reason comment for each excluded type beside the allow-list, ending
-with `not measured on AWS`. CODEGEN.md lists the eight retained entries and the
-17 removed types, with their structural reasons. Subnet is the first candidate
-to restore once measured; NatGateway is the second.
+For other failures without an identifier, a retryable message may schedule a fresh
+token while attempts remain; otherwise leave no resource. Never keep a terminal
+request in flight. An expired token completes a found read only with W1; not found
+leaves no resource and a read error remains pending. Poll, resume, expired-token
+recovery and issued send failure share one ownership decision. An issued handle cannot
+carry a not-issued token. Recording adapters require RecordableCreateIdentifier,
+constructed only from SUCCESS, a read-back continuation, or that decision with W1.
 
 ## Adding a Resource: Required Tests
 

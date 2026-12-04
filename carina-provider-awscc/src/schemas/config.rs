@@ -112,9 +112,8 @@ pub enum TagsWire {
 /// Origin of one CFN primaryIdentifier component.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IdentifierOrigin {
-    Request,
     ServiceIssued,
-    RequestDerived,
+    CallerDetermined,
 }
 
 #[derive(Debug, Clone, Copy)]

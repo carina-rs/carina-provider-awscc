@@ -1258,7 +1258,6 @@ async fn create_read_back_declared_synthesized_attribute_then_complete() {
         (
             "GetResource",
             vec![
-                not_found(),
                 get_resource_reply("AWS::IAM::Role", role, json!({})),
                 get_resource_reply("AWS::IAM::Role", role, json!({"RoleName":role, "Arn":arn})),
             ],
@@ -1290,7 +1289,7 @@ async fn create_read_back_declared_synthesized_attribute_then_complete() {
     assert_eq!(attributes.get("arn"), Some(&string(arn)));
     assert_eq!(service.calls("CreateResource"), 1);
     assert_eq!(service.calls("GetResourceRequestStatus"), 1);
-    assert_eq!(service.calls("GetResource"), 3);
+    assert_eq!(service.calls("GetResource"), 2);
 }
 
 #[tokio::test]
@@ -2247,9 +2246,12 @@ async fn issued_poll_unconfirmed_client_token_conflict_retries_with_same_token()
 }
 
 #[tokio::test]
-async fn issued_poll_unconfirmed_non_retryable_rejection_preserves_create() {
-    let (provider, service) =
-        provider_with_script([("CreateResource", vec![invalid_request()])]).await;
+async fn issued_poll_unconfirmed_non_retryable_rejection_records_w1_observation() {
+    let (provider, service) = provider_with_script([
+        ("CreateResource", vec![invalid_request()]),
+        ("GetResource", vec![not_found()]),
+    ])
+    .await;
     let resource = common::normalize_resource(vpc_resource()).await;
     let token = create_token(json!({
         "phase": "unconfirmed",
@@ -2266,7 +2268,7 @@ async fn issued_poll_unconfirmed_non_retryable_rejection_preserves_create() {
                 TestIssuedCreate {
                     identifier: issued_identifier.clone(),
                 },
-                token.clone(),
+                token,
             ),
             PollRequest {
                 finality: PollFinality::Continue,
@@ -2275,16 +2277,20 @@ async fn issued_poll_unconfirmed_non_retryable_rejection_preserves_create() {
         .await
         .expect_err("a permanent rejection cannot disprove an earlier create send");
 
-    let TestCreateVerdict::InFlight {
-        token: preserved,
-        identifier: Some(identifier),
+    let TestCreateVerdict::IdentifierReported {
+        identifier,
+        observation,
         error,
     } = failure
     else {
-        panic!("an issued unconfirmed rejection must preserve the create");
+        panic!("an issued send failure with W1 must retain its observation");
     };
-    assert_eq!(preserved, token);
     assert_eq!(identifier, issued_identifier);
+    assert!(matches!(
+        observation.as_ref(),
+        Observation::Read(ReadOutcome::NotFound { .. })
+    ));
+    assert_eq!(service.calls("GetResource"), 1);
     assert_cloudcontrol_api_error(
         &error,
         "Failed to resend create resource; the outcome of the earlier send is unknown",
@@ -2889,7 +2895,7 @@ async fn poll_expired_token_with_identifier_and_not_found_leaves_no_resource() {
 }
 
 #[tokio::test]
-async fn resume_expired_token_without_identifier_preserves_pending_token() {
+async fn resume_expired_token_without_identifier_leaves_no_resource() {
     let (provider, service) = provider_with_script([(
         "GetResourceRequestStatus",
         vec![Reply::Error {
@@ -2904,16 +2910,11 @@ async fn resume_expired_token_without_identifier_preserves_pending_token() {
     let failure = provider
         .resume_create(request)
         .await
-        .expect_err("an unknown request with no identifier remains in flight");
+        .expect_err("an expired request with no identifier leaves no resource");
 
-    let ResumeFailureKind::InFlight { pending, error } = failure.into_kind() else {
-        panic!("expired token without an identifier must remain in flight");
+    let ResumeFailureKind::NoResource(error) = failure.into_kind() else {
+        panic!("expired token without an identifier must leave no resource");
     };
-    assert_eq!(
-        pending.token().expose_for_provider_call(),
-        serde_json::to_string(&token).expect("serialize expected create continuation")
-    );
-    assert_eq!(pending.identifier(), None);
     assert_eq!(error.variant_name(), "api_error");
     assert_eq!(
         error
@@ -3672,7 +3673,7 @@ async fn cancel_complete_without_identifier_is_not_created_without_reissue() {
         ),
         (
             "GetResourceRequestStatus",
-            vec![status_reply("CANCEL_COMPLETE", None, Some("Throttling"))],
+            vec![status_reply("CANCEL_COMPLETE", None, Some("User canceled"))],
         ),
     ])
     .await;
@@ -3695,7 +3696,7 @@ async fn cancel_complete_without_identifier_is_not_created_without_reissue() {
             .clone()
             .into_host_for_test()
             .to_string()
-            .contains("Throttling")
+            .contains("User canceled")
     );
     assert_eq!(service.calls("CreateResource"), 1);
 }

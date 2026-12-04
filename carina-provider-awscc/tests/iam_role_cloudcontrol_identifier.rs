@@ -220,12 +220,6 @@ async fn iam_role_create_with_role_name_prefix_canonicalizes_identifier_from_rea
     let provider = provider_with_mock(service.clone()).await;
     let resource = iam_role_resource();
     let id = resource.id.clone();
-    let Some(Value::Concrete(ConcreteValue::String(requested_name))) =
-        resource.get_attr("role_name")
-    else {
-        panic!("prefix fixture must resolve RoleName");
-    };
-    let requested_name = requested_name.expose_plaintext().to_string();
     let request = common::create_request(resource).await;
 
     let created = common::dispatch_create(&provider, &id, request)
@@ -245,10 +239,7 @@ async fn iam_role_create_with_role_name_prefix_canonicalizes_identifier_from_rea
     );
     assert_eq!(
         service.get_identifiers(),
-        vec![
-            requested_name.clone(),
-            PATH_QUALIFIED_IDENTIFIER.to_string()
-        ]
+        vec![PATH_QUALIFIED_IDENTIFIER.to_string()]
     );
 
     let read = Provider::read(&provider, &id, created.identifier(), ReadRequest)
@@ -259,10 +250,6 @@ async fn iam_role_create_with_role_name_prefix_canonicalizes_identifier_from_rea
     assert_eq!(read.identifier().as_str(), ROLE_NAME);
     assert_eq!(
         service.get_identifiers(),
-        vec![
-            requested_name,
-            PATH_QUALIFIED_IDENTIFIER.to_string(),
-            ROLE_NAME.to_string()
-        ]
+        vec![PATH_QUALIFIED_IDENTIFIER.to_string(), ROLE_NAME.to_string()]
     );
 }

@@ -138,7 +138,7 @@ pub fn organizations_account_config() -> AwsccSchemaConfig {
     AwsccSchemaConfig {
         aws_type_name: "AWS::Organizations::Account",
         resource_type_name: "organizations.Account",
-        primary_identifier: &[crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "AccountId", dsl_name: "account_id", origin: crate::schemas::config::IdentifierOrigin::RequestDerived }],
+        primary_identifier: &[crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "AccountId", dsl_name: "account_id", origin: crate::schemas::config::IdentifierOrigin::CallerDetermined }],
         exclusive_groups: &[],
         tags: Some(TagsProperty { provider_name: "Tags", wire: TagsWire::KeyValueList }),
         await_on_read_back: vec![],

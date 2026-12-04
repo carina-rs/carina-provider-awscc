@@ -50,7 +50,7 @@ pub fn identitystore_group_config() -> AwsccSchemaConfig {
     AwsccSchemaConfig {
         aws_type_name: "AWS::IdentityStore::Group",
         resource_type_name: "identitystore.Group",
-        primary_identifier: &[crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "GroupId", dsl_name: "group_id", origin: crate::schemas::config::IdentifierOrigin::RequestDerived }, crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "IdentityStoreId", dsl_name: "identity_store_id", origin: crate::schemas::config::IdentifierOrigin::Request }],
+        primary_identifier: &[crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "GroupId", dsl_name: "group_id", origin: crate::schemas::config::IdentifierOrigin::CallerDetermined }, crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "IdentityStoreId", dsl_name: "identity_store_id", origin: crate::schemas::config::IdentifierOrigin::CallerDetermined }],
         exclusive_groups: &[],
         tags: None,
         await_on_read_back: vec![],

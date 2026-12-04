@@ -143,7 +143,7 @@ pub fn route53_hosted_zone_config() -> AwsccSchemaConfig {
     AwsccSchemaConfig {
         aws_type_name: "AWS::Route53::HostedZone",
         resource_type_name: "route53.HostedZone",
-        primary_identifier: &[crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "Id", dsl_name: "id", origin: crate::schemas::config::IdentifierOrigin::RequestDerived }],
+        primary_identifier: &[crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "Id", dsl_name: "id", origin: crate::schemas::config::IdentifierOrigin::CallerDetermined }],
         exclusive_groups: &[],
         tags: Some(TagsProperty { provider_name: "HostedZoneTags", wire: TagsWire::KeyValueList }),
         await_on_read_back: vec![],

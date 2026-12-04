@@ -294,22 +294,11 @@ async fn permanent_create_rejection_is_rejected_and_fails_not_issued_create() {
     )
     .await;
 
-    let resource = crate::test_support::with_preparation("ec2.Vpc", async |preparation| {
-        carina_core::executor::prepare_provider_ready_resource(
-            carina_core::resource::Resource::with_provider("awscc", "ec2.Vpc", "rejection", None)
-                .with_attribute("cidr_block", crate::test_support::string("10.0.0.0/16")),
-            preparation,
-        )
-        .await
-        .unwrap()
-    })
-    .await;
-    let config = crate::schemas::generated::get_config_by_type("ec2.Vpc").unwrap();
     let result = provider
         .send_not_issued_create(
-            resource.as_resource(),
-            config,
-            serde_json::json!({"CidrBlock": "10.0.0.0/16"}),
+            "AWS::Test::Resource",
+            serde_json::json!({}),
+            None,
             NotIssuedCreate::start(),
         )
         .await;

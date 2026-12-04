@@ -108,7 +108,7 @@ pub fn ec2_eip_config() -> AwsccSchemaConfig {
     AwsccSchemaConfig {
         aws_type_name: "AWS::EC2::EIP",
         resource_type_name: "ec2.Eip",
-        primary_identifier: &[crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "PublicIp", dsl_name: "public_ip", origin: crate::schemas::config::IdentifierOrigin::RequestDerived }, crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "AllocationId", dsl_name: "allocation_id", origin: crate::schemas::config::IdentifierOrigin::RequestDerived }],
+        primary_identifier: &[crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "PublicIp", dsl_name: "public_ip", origin: crate::schemas::config::IdentifierOrigin::CallerDetermined }, crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "AllocationId", dsl_name: "allocation_id", origin: crate::schemas::config::IdentifierOrigin::CallerDetermined }],
         exclusive_groups: &[],
         tags: Some(TagsProperty { provider_name: "Tags", wire: TagsWire::KeyValueList }),
         await_on_read_back: vec![],

@@ -179,7 +179,7 @@ pub fn ec2_nat_gateway_config() -> AwsccSchemaConfig {
     AwsccSchemaConfig {
         aws_type_name: "AWS::EC2::NatGateway",
         resource_type_name: "ec2.NatGateway",
-        primary_identifier: &[crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "NatGatewayId", dsl_name: "nat_gateway_id", origin: crate::schemas::config::IdentifierOrigin::RequestDerived }],
+        primary_identifier: &[crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "NatGatewayId", dsl_name: "nat_gateway_id", origin: crate::schemas::config::IdentifierOrigin::CallerDetermined }],
         exclusive_groups: &[],
         tags: Some(TagsProperty { provider_name: "Tags", wire: TagsWire::KeyValueList }),
         await_on_read_back: vec![],

@@ -197,7 +197,7 @@ pub fn elasticloadbalancingv2_load_balancer_config() -> AwsccSchemaConfig {
     AwsccSchemaConfig {
         aws_type_name: "AWS::ElasticLoadBalancingV2::LoadBalancer",
         resource_type_name: "elasticloadbalancingv2.LoadBalancer",
-        primary_identifier: &[crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "LoadBalancerArn", dsl_name: "load_balancer_arn", origin: crate::schemas::config::IdentifierOrigin::RequestDerived }],
+        primary_identifier: &[crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "LoadBalancerArn", dsl_name: "load_balancer_arn", origin: crate::schemas::config::IdentifierOrigin::CallerDetermined }],
         exclusive_groups: &[],
         tags: Some(TagsProperty { provider_name: "Tags", wire: TagsWire::KeyValueList }),
         await_on_read_back: vec![],

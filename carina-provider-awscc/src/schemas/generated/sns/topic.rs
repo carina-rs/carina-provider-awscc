@@ -138,7 +138,7 @@ pub fn sns_topic_config() -> AwsccSchemaConfig {
     AwsccSchemaConfig {
         aws_type_name: "AWS::SNS::Topic",
         resource_type_name: "sns.Topic",
-        primary_identifier: &[crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "TopicArn", dsl_name: "topic_arn", origin: crate::schemas::config::IdentifierOrigin::RequestDerived }],
+        primary_identifier: &[crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "TopicArn", dsl_name: "topic_arn", origin: crate::schemas::config::IdentifierOrigin::CallerDetermined }],
         exclusive_groups: &[],
         tags: Some(TagsProperty { provider_name: "Tags", wire: TagsWire::KeyValueList }),
         await_on_read_back: vec![],

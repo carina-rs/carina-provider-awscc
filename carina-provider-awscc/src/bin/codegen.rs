@@ -131,7 +131,7 @@ fn emit_primary_identifier(schema: &CfnSchema) -> Result<String> {
             let service_issued = service_issued_primary_identifiers().contains(&(schema.type_name.as_str(), prop));
             anyhow::ensure!(!service_issued || read_only,
                 "service-issued identifier {}.{prop} must be read-only", schema.type_name);
-            let origin = if !read_only { "Request" } else if service_issued { "ServiceIssued" } else { "RequestDerived" };
+            let origin = if service_issued { "ServiceIssued" } else { "CallerDetermined" };
             Ok(format!(
                 "crate::schemas::config::PrimaryIdentifierAttribute {{ provider_name: {}, dsl_name: {}, origin: crate::schemas::config::IdentifierOrigin::{origin} }}",
                 rust_lit(prop),
@@ -7195,13 +7195,13 @@ impl ResourceTypeOverrides {
 
 /// Read-only primary components explicitly reviewed as evidence of creation.
 /// The caller must supply no natural key or unique tuple at create.
-/// All other read-only identifiers default to RequestDerived without evidence.
+/// All other identifier components are CallerDetermined and supply no evidence.
 // Deliberately excluded read-only identifiers:
 // AWS::SNS::Topic.TopicArn: CFN TopicArn embeds TopicName and CreateTopic returns an existing same-name topic; not measured on AWS
 // AWS::IAM::OIDCProvider.Arn: CFN Url identifies the provider and Arn embeds its URL host; not measured on AWS
 // AWS::CloudFront::Function.FunctionARN: CFN FunctionARN embeds the request's Name; not measured on AWS
-// AWS::EC2::Route.CidrBlock: CFN destinations supply CidrBlock with no service-issued part; do not derive it for a pre-read; not measured on AWS
-// AWS::EC2::VPCGatewayAttachment.AttachmentType: CFN AttachmentType follows InternetGatewayId vs VpnGatewayId; do not derive it for a pre-read; not measured on AWS
+// AWS::EC2::Route.CidrBlock: CFN destinations supply CidrBlock with no service-issued part; not measured on AWS
+// AWS::EC2::VPCGatewayAttachment.AttachmentType: CFN AttachmentType follows InternetGatewayId vs VpnGatewayId; not measured on AWS
 // AWS::Budgets::Budget.Id: CFN Id has no description and does not establish issuance independent of the request; not measured on AWS
 // AWS::Organizations::Organization.Id: CFN Id's organization pattern does not establish independence from the existing organization; not measured on AWS
 // AWS::SSO::Instance.InstanceArn: CFN says returned upon creation without excluding return of an existing instance's ARN; not measured on AWS
@@ -7213,6 +7213,7 @@ impl ResourceTypeOverrides {
 // AWS::SNS::Subscription.Arn: Subscribe is idempotent for the same topic/protocol/endpoint and returns the existing subscription ARN; not measured on AWS
 // AWS::EC2::SubnetRouteTableAssociation.Id: AssociateRouteTable for an already associated subnet/route table pair may return the existing association ID; not measured on AWS
 // AWS::EC2::VPCPeeringConnection.Id: duplicate CreateVpcPeeringConnection requests for the same VPC pair may return the existing connection; not measured on AWS
+// AWS::EC2::VPNGateway.VPNGatewayId: CreateVpnGateway may return an existing unattached gateway with identical parameters, so settings that are not a key can still match an existing resource; not measured on AWS
 // AWS::EC2::Subnet.SubnetId: (VpcId, CidrBlock) is a unique tuple; duplicate rejection rather than reuse is a behavior claim; first candidate to restore once measured; not measured on AWS
 // AWS::EC2::NatGateway.NatGatewayId: AllocationId can back only one NAT gateway; second candidate to restore once measured; not measured on AWS
 // AWS::EC2::EIP.PublicIp/AllocationId: the caller can name a specific address with Address + PublicIpv4Pool or TransferAddress; not measured on AWS
@@ -7238,8 +7239,6 @@ fn service_issued_primary_identifiers() -> &'static [(&'static str, &'static str
         ("AWS::EC2::InternetGateway", "InternetGatewayId"),
         // Caller supplies VpcId and tags; a VPC holds many route tables, so these are not a key; not measured on AWS
         ("AWS::EC2::RouteTable", "RouteTableId"),
-        // Caller supplies Type, AmazonSideAsn, tags; none is unique or forms a key; not measured on AWS
-        ("AWS::EC2::VPNGateway", "VPNGatewayId"),
         // Caller supplies options (ASN, flags), description, tags; none is unique or forms a key; not measured on AWS
         ("AWS::EC2::TransitGateway", "Id"),
         // Caller supplies operating regions, tier, description, tags; none identifies an IPAM, and a second is stopped by a quota rather than a key; not measured on AWS
@@ -13946,7 +13945,7 @@ mod tests {
     }
 
     #[test]
-    fn new_read_only_primary_components_default_to_request_derived() {
+    fn new_primary_components_default_to_caller_determined() {
         for type_name in ["AWS::Example::NewResource", "AWS::EC2::VPC"] {
             let schema = ParsedCfnSchema::from_json(serde_json::json!({
                 "typeName": type_name,
@@ -13960,11 +13959,10 @@ mod tests {
             .unwrap();
             let identifiers = emit_primary_identifier(&schema).unwrap();
             assert!(
-                identifiers.contains("IdentifierOrigin::RequestDerived"),
-                "{type_name}: {identifiers}"
-            );
-            assert!(
-                identifiers.contains("IdentifierOrigin::Request }"),
+                identifiers
+                    .matches("IdentifierOrigin::CallerDetermined")
+                    .count()
+                    == 2,
                 "{type_name}: {identifiers}"
             );
             assert!(

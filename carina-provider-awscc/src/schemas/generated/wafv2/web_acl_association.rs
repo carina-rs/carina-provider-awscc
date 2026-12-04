@@ -33,7 +33,7 @@ pub fn wafv2_web_acl_association_config() -> AwsccSchemaConfig {
     AwsccSchemaConfig {
         aws_type_name: "AWS::WAFv2::WebACLAssociation",
         resource_type_name: "wafv2.WebAclAssociation",
-        primary_identifier: &[crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "ResourceArn", dsl_name: "resource_arn", origin: crate::schemas::config::IdentifierOrigin::Request }, crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "WebACLArn", dsl_name: "web_acl_arn", origin: crate::schemas::config::IdentifierOrigin::Request }],
+        primary_identifier: &[crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "ResourceArn", dsl_name: "resource_arn", origin: crate::schemas::config::IdentifierOrigin::CallerDetermined }, crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "WebACLArn", dsl_name: "web_acl_arn", origin: crate::schemas::config::IdentifierOrigin::CallerDetermined }],
         exclusive_groups: &[],
         tags: None,
         await_on_read_back: vec![],

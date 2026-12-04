@@ -45,7 +45,7 @@ pub fn iam_role_policy_config() -> AwsccSchemaConfig {
     AwsccSchemaConfig {
         aws_type_name: "AWS::IAM::RolePolicy",
         resource_type_name: "iam.RolePolicy",
-        primary_identifier: &[crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "PolicyName", dsl_name: "policy_name", origin: crate::schemas::config::IdentifierOrigin::Request }, crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "RoleName", dsl_name: "role_name", origin: crate::schemas::config::IdentifierOrigin::Request }],
+        primary_identifier: &[crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "PolicyName", dsl_name: "policy_name", origin: crate::schemas::config::IdentifierOrigin::CallerDetermined }, crate::schemas::config::PrimaryIdentifierAttribute { provider_name: "RoleName", dsl_name: "role_name", origin: crate::schemas::config::IdentifierOrigin::CallerDetermined }],
         exclusive_groups: &[],
         tags: None,
         await_on_read_back: vec![],
