@@ -7194,7 +7194,8 @@ impl ResourceTypeOverrides {
 }
 
 /// Read-only primary components explicitly reviewed as evidence of creation.
-/// New read-only identifiers default to RequestDerived until reviewed here.
+/// The caller must supply no natural key or unique tuple at create.
+/// All other read-only identifiers default to RequestDerived without evidence.
 // Deliberately excluded read-only identifiers:
 // AWS::SNS::Topic.TopicArn: CFN TopicArn embeds TopicName and CreateTopic returns an existing same-name topic; not measured on AWS
 // AWS::IAM::OIDCProvider.Arn: CFN Url identifies the provider and Arn embeds its URL host; not measured on AWS
@@ -7212,60 +7213,41 @@ impl ResourceTypeOverrides {
 // AWS::SNS::Subscription.Arn: Subscribe is idempotent for the same topic/protocol/endpoint and returns the existing subscription ARN; not measured on AWS
 // AWS::EC2::SubnetRouteTableAssociation.Id: AssociateRouteTable for an already associated subnet/route table pair may return the existing association ID; not measured on AWS
 // AWS::EC2::VPCPeeringConnection.Id: duplicate CreateVpcPeeringConnection requests for the same VPC pair may return the existing connection; not measured on AWS
+// AWS::EC2::Subnet.SubnetId: (VpcId, CidrBlock) is a unique tuple; duplicate rejection rather than reuse is a behavior claim; first candidate to restore once measured; not measured on AWS
+// AWS::EC2::NatGateway.NatGatewayId: AllocationId can back only one NAT gateway; second candidate to restore once measured; not measured on AWS
+// AWS::EC2::EIP.PublicIp/AllocationId: the caller can name a specific address with Address + PublicIpv4Pool or TransferAddress; not measured on AWS
+// AWS::EC2::EgressOnlyInternetGateway.Id: the caller supplies only VpcId, which may act as a key; not measured on AWS
+// AWS::EC2::TransitGatewayAttachment.Id: (TransitGatewayId, VpcId) is unique; not measured on AWS
+// AWS::EC2::VPCEndpoint.Id: (VpcId, ServiceName) can be unique because of private DNS or gateway endpoint conflicts; not measured on AWS
+// AWS::EC2::FlowLog.Id: (ResourceId, TrafficType, destination) is unique; not measured on AWS
+// AWS::ElasticLoadBalancingV2::Listener.ListenerArn: (LoadBalancerArn, Port) is unique and CreateListener is documented idempotent for the same settings; not measured on AWS
+// AWS::CloudFront::Distribution.Id: Aliases (CNAMEs) are globally unique; not measured on AWS
+// AWS::CloudFront::OriginAccessControl.Id: Name is unique; not measured on AWS
+// AWS::CloudFront::ResponseHeadersPolicy.Id: Name is unique; not measured on AWS
+// AWS::IdentityStore::Group.GroupId: DisplayName is unique in the identity store; not measured on AWS
+// AWS::IdentityStore::GroupMembership.MembershipId: (GroupId, MemberId) is unique; not measured on AWS
+// AWS::Organizations::Account.AccountId: Email is unique; not measured on AWS
+// AWS::Route53::HostedZone.Id: Name is caller-chosen and a private zone conflicts on (Name, VPC); not measured on AWS
+// AWS::SSO::PermissionSet.PermissionSetArn: (InstanceArn, Name) is unique; not measured on AWS
+// AWS::WAFv2::WebACL.Id: (Name, Scope) is unique; not measured on AWS
 fn service_issued_primary_identifiers() -> &'static [(&'static str, &'static str)] {
     &[
-        // CloudFront CreateDistribution assigns Id to a new distribution and rejects a reused CallerReference with DistributionAlreadyExists; not measured on AWS
-        ("AWS::CloudFront::Distribution", "Id"),
-        // CloudFront CreateOriginAccessControl assigns Id separately from Name and rejects duplicate names with OriginAccessControlAlreadyExists; not measured on AWS
-        ("AWS::CloudFront::OriginAccessControl", "Id"),
-        // CloudFront CreateResponseHeadersPolicy assigns Id separately from Name and rejects duplicate names with ResponseHeadersPolicyAlreadyExists; not measured on AWS
-        ("AWS::CloudFront::ResponseHeadersPolicy", "Id"),
-        // EC2 AllocateAddress allocates PublicIp for a new EIP; repeated allocation creates another allocation or fails rather than returning an existing allocation; not measured on AWS
-        ("AWS::EC2::EIP", "PublicIp"),
-        // EC2 AllocateAddress returns a fresh AllocationId for each allocation; repeated allocation creates another allocation or fails; not measured on AWS
-        ("AWS::EC2::EIP", "AllocationId"),
-        // CFN calls Id service-generated; EC2 CreateEgressOnlyInternetGateway allocates a new gateway or rejects a conflicting gateway for the VPC; not measured on AWS
-        ("AWS::EC2::EgressOnlyInternetGateway", "Id"),
-        // EC2 CreateFlowLogs returns newly allocated FlowLogIds and reports FlowLogAlreadyExists for duplicate resource/destination settings; not measured on AWS
-        ("AWS::EC2::FlowLog", "Id"),
-        // EC2 CreateIpam returns a new ipam-* ID; another create allocates a distinct IPAM or fails its scope/limit checks; not measured on AWS
-        ("AWS::EC2::IPAM", "IpamId"),
-        // EC2 CreateIpamPool allocates a new ipam-pool-* ID; repeated pool settings create another pool rather than addressing an existing one; not measured on AWS
-        ("AWS::EC2::IPAMPool", "IpamPoolId"),
-        // CFN describes allocating a gateway; EC2 CreateInternetGateway returns a fresh igw-* ID for each create, including repeated settings; not measured on AWS
-        ("AWS::EC2::InternetGateway", "InternetGatewayId"),
-        // EC2 CreateNatGateway allocates a new nat-* ID; repeated subnet settings create a separate gateway or fail on an already associated EIP; not measured on AWS
-        ("AWS::EC2::NatGateway", "NatGatewayId"),
-        // EC2 CreateRouteTable allocates a new rtb-* ID; repeated creates in the same VPC make separate route tables; not measured on AWS
-        ("AWS::EC2::RouteTable", "RouteTableId"),
-        // EC2 CreateSubnet allocates a fresh subnet-* ID and rejects a duplicate overlapping CIDR with InvalidSubnet.Conflict; not measured on AWS
-        ("AWS::EC2::Subnet", "SubnetId"),
-        // EC2 CreateTransitGateway allocates a new tgw-* ID; repeated settings create distinct transit gateways rather than returning an existing one; not measured on AWS
-        ("AWS::EC2::TransitGateway", "Id"),
-        // EC2 CreateTransitGatewayVpcAttachment allocates tgw-attach-* and rejects an existing VPC attachment with DuplicateTransitGatewayAttachment; not measured on AWS
-        ("AWS::EC2::TransitGatewayAttachment", "Id"),
-        // EC2 CreateVpc allocates a new vpc-* ID; repeating the CIDR creates a separate VPC rather than returning an existing one; not measured on AWS
+        // Caller supplies CIDR/IPAM pool, tenancy, DNS flags, tags; any number of VPCs may share all of them, so none is a key; not measured on AWS
         ("AWS::EC2::VPC", "VpcId"),
-        // EC2 CreateVpcEndpoint allocates a fresh vpce-* ID; repeated settings create another endpoint or fail on conflicting endpoint associations; not measured on AWS
-        ("AWS::EC2::VPCEndpoint", "Id"),
-        // EC2 CreateVpnGateway allocates a new vgw-* ID; repeating gateway settings allocates another gateway rather than returning an existing one; not measured on AWS
+        // Caller supplies only tags, which do not identify a gateway; not measured on AWS
+        ("AWS::EC2::InternetGateway", "InternetGatewayId"),
+        // Caller supplies VpcId and tags; a VPC holds many route tables, so these are not a key; not measured on AWS
+        ("AWS::EC2::RouteTable", "RouteTableId"),
+        // Caller supplies Type, AmazonSideAsn, tags; none is unique or forms a key; not measured on AWS
         ("AWS::EC2::VPNGateway", "VPNGatewayId"),
-        // ELBv2 ARN documentation gives ListenerArn a service-generated listener-id; CreateListener reports DuplicateListener for an occupied load-balancer port; not measured on AWS
-        ("AWS::ElasticLoadBalancingV2::Listener", "ListenerArn"),
-        // CFN GroupId is a UUID; IdentityStore CreateGroup returns the newly created group's ID and rejects a duplicate unique DisplayName with ConflictException; not measured on AWS
-        ("AWS::IdentityStore::Group", "GroupId"),
-        // CFN MembershipId is a UUID; IdentityStore CreateGroupMembership returns a newly created membership ID and rejects duplicate membership with ConflictException; not measured on AWS
-        ("AWS::IdentityStore::GroupMembership", "MembershipId"),
-        // KMS CreateKey assigns a unique KeyId to a new key; repeating key settings creates another key rather than returning an existing one; not measured on AWS
+        // Caller supplies options (ASN, flags), description, tags; none is unique or forms a key; not measured on AWS
+        ("AWS::EC2::TransitGateway", "Id"),
+        // Caller supplies operating regions, tier, description, tags; none identifies an IPAM, and a second is stopped by a quota rather than a key; not measured on AWS
+        ("AWS::EC2::IPAM", "IpamId"),
+        // Caller supplies scope, address family, locale, source pool, tags; a scope holds many pools with the same settings, so these are not a key; not measured on AWS
+        ("AWS::EC2::IPAMPool", "IpamPoolId"),
+        // Caller supplies key spec/usage, policy, description, tags; none is unique or forms a key; not measured on AWS
         ("AWS::KMS::Key", "KeyId"),
-        // CFN calls AccountId the new account's unique ID; Organizations CreateAccount rejects a reused email with EMAIL_ALREADY_EXISTS; not measured on AWS
-        ("AWS::Organizations::Account", "AccountId"),
-        // Route53 CreateHostedZone assigns a new zone ID even for the same DNS name and rejects a reused CallerReference with HostedZoneAlreadyExists; not measured on AWS
-        ("AWS::Route53::HostedZone", "Id"),
-        // CFN PermissionSetArn contains a generated ps-* ID separate from Name; SSO CreatePermissionSet rejects duplicate names with ConflictException; not measured on AWS
-        ("AWS::SSO::PermissionSet", "PermissionSetArn"),
-        // WAFv2 CreateWebACL assigns a unique Id separately from Name/Scope and rejects duplicate named ACLs with WAFDuplicateItemException; not measured on AWS
-        ("AWS::WAFv2::WebACL", "Id"),
     ]
 }
 

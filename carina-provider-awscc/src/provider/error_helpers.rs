@@ -227,16 +227,24 @@ pub(crate) fn cloudcontrol_failure_retryability(
 }
 
 #[derive(Debug, Error)]
-#[error(
-    "a resource with identifier `{identifier}` exists, but this create has no evidence of having created it, so it was not recorded in state\n  remediation: remove the conflicting resource, or import it"
-)]
-pub(crate) struct CreateOwnershipConflict {
-    identifier: String,
+pub(crate) enum CreateOwnershipConflict {
+    #[error(
+        "a resource with identifier `{identifier}` exists, but this create has no evidence of having created it, so it was not recorded in state\n  remediation: remove the conflicting resource, or import it"
+    )]
+    Found { identifier: String },
+    #[error(
+        "the failed create reported identifier `{identifier}`, but its existence could not be checked and this create has no evidence of having created it, so it was not recorded in state\n  remediation: if it exists, remove the conflicting resource, or import it"
+    )]
+    ExistenceUnknown { identifier: String },
+    #[error(
+        "a resource with identifier `{identifier}` already exists and was not created by this request, so it was not recorded in state\n  remediation: remove the conflicting resource, or import it"
+    )]
+    AlreadyExists { identifier: String },
 }
 
 impl CreateOwnershipConflict {
     pub(crate) fn new(identifier: impl Into<String>) -> Self {
-        Self {
+        Self::Found {
             identifier: identifier.into(),
         }
     }
@@ -261,7 +269,7 @@ pub(crate) fn api_error_with_create_ownership<E, S, Subject>(
     operation: S,
     subject: Subject,
     err: AwsSdkError<E>,
-    conflict: Option<String>,
+    conflict: Option<CreateOwnershipConflict>,
 ) -> ProviderError
 where
     S: Into<String>,
@@ -270,16 +278,14 @@ where
 {
     match conflict {
         None => api_error_with_meta_and_subject(context, operation, subject, err),
-        Some(identifier) => {
-            api_error_with_meta_cause(context, operation, err, |message, source| {
-                AwsServiceOwnershipCause {
-                    subject,
-                    message,
-                    source,
-                    conflict: CreateOwnershipConflict::new(identifier),
-                }
-            })
-        }
+        Some(conflict) => api_error_with_meta_cause(context, operation, err, |message, source| {
+            AwsServiceOwnershipCause {
+                subject,
+                message,
+                source,
+                conflict,
+            }
+        }),
     }
 }
 
@@ -365,7 +371,7 @@ mod tests {
             "cloudcontrol.CreateResource",
             "AWS::IAM::Role".to_string(),
             source,
-            Some("conflicting-role".into()),
+            Some(CreateOwnershipConflict::new("conflicting-role")),
         )
         .into_host_for_test();
         assert!(

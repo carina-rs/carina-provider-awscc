@@ -47,46 +47,70 @@ order, provider and DSL names, and each component's origin. Writable components
 are Request; read-only components default to RequestDerived and supply no
 ownership evidence. Only explicit (CFN type, attribute) entries in
 service_issued_primary_identifiers beside resource_type_overrides in
-[codegen.rs](carina-provider-awscc/src/bin/codegen.rs) become ServiceIssued. Each
-entry has a one-line cached CFN schema or AWS documentation basis for a fresh
-service-issued ID and for duplicate creates failing or creating a new resource
-instead of returning an existing one. Each basis comment ends with
-`not measured on AWS`; identifier shape or a generated suffix alone is insufficient.
+[codegen.rs](carina-provider-awscc/src/bin/codegen.rs) become ServiceIssued.
 
-The allow-list covers 26 read-only components across 25 types. EC2 EIP lists both
-PublicIp and AllocationId. Every read-only component of a composite identifier
-needs its own entry to be ServiceIssued; writable components remain Request.
-Notable exclusions and their reasons remain as comments beside the allow-list.
+An identifier belongs on the allow-list only when the caller supplies nothing at
+create that is a natural key or a unique tuple. There must be nothing an
+idempotent or duplicate-detecting create could match to an existing resource.
+All other read-only identifiers remain RequestDerived without evidence, even
+when their shape includes a generated suffix. The structural reasons and
+behavior claims below are not measured on AWS. Each reason comment beside the
+allow-list carries that qualification.
 
-Examples of explicitly allow-listed ServiceIssued identifiers on the basis of
-AWS documentation; not measured on AWS:
+The allow-list contains exactly these eight components across eight types:
 
-| Identifier | Documentation basis |
+| ServiceIssued identifier | Caller input and structural reason |
 | --- | --- |
-| `AWS::ElasticLoadBalancingV2::Listener.ListenerArn` | The [ELBv2 ARN format](https://docs.aws.amazon.com/service-authorization/latest/reference/list_elb-v2.html) is `listener/app/<name>/<lb-id>/<listener-id>`, with a service-generated listener ID; not measured on AWS. |
-| `AWS::CloudFront::OriginAccessControl.Id` | [CreateOriginAccessControl](https://docs.aws.amazon.com/cloudfront/latest/APIReference/API_CreateOriginAccessControl.html) returns an assigned Id separate from the request's Name, as for Distribution; not measured on AWS. |
-| `AWS::CloudFront::ResponseHeadersPolicy.Id` | [CreateResponseHeadersPolicy](https://docs.aws.amazon.com/cloudfront/latest/APIReference/API_CreateResponseHeadersPolicy.html) returns an assigned Id separate from the request's Name, as for Distribution; not measured on AWS. |
+| `AWS::EC2::VPC.VpcId` | CIDR/IPAM pool, tenancy, DNS flags, tags; any number of VPCs may share all of them. |
+| `AWS::EC2::InternetGateway.InternetGatewayId` | Only tags; none identifies a gateway. |
+| `AWS::EC2::RouteTable.RouteTableId` | VpcId and tags; a VPC holds many route tables. |
+| `AWS::EC2::VPNGateway.VPNGatewayId` | Type, AmazonSideAsn, tags; none is unique. |
+| `AWS::EC2::TransitGateway.Id` | Options (ASN, flags), description, tags; none is unique. |
+| `AWS::EC2::IPAM.IpamId` | Operating regions, tier, description, tags; nothing identifies an IPAM. A second IPAM is stopped by a quota, not by a key. |
+| `AWS::EC2::IPAMPool.IpamPoolId` | Scope, address family, locale, source pool, tags; a scope holds many pools with the same settings. |
+| `AWS::KMS::Key.KeyId` | Key spec/usage, policy, description, tags; none is unique. |
 
-The following identifiers are RequestDerived because a create request may return
-an existing resource's identifier. A service-generated suffix alone does not
-prove that this request created the resource; not measured on AWS:
+The following 17 types were removed from the allow-list and are RequestDerived:
 
-| Identifier | Request-derived basis |
+| Identifier | Caller key or unique tuple |
 | --- | --- |
-| `AWS::ElasticLoadBalancingV2::LoadBalancer.LoadBalancerArn` | [CreateLoadBalancer](https://docs.aws.amazon.com/elasticloadbalancing/latest/APIReference/API_CreateLoadBalancer.html) is idempotent for the same name and settings and returns the existing load balancer, including its generated ARN suffix; not measured on AWS. |
-| `AWS::ElasticLoadBalancingV2::TargetGroup.TargetGroupArn` | [CreateTargetGroup](https://docs.aws.amazon.com/elasticloadbalancing/latest/APIReference/API_CreateTargetGroup.html) is idempotent for the same name and settings and returns the existing target group ARN; not measured on AWS. |
-| `AWS::SNS::Subscription.Arn` | [Subscribe](https://docs.aws.amazon.com/sns/latest/api/API_Subscribe.html) is idempotent for the same topic/protocol/endpoint and returns the existing subscription ARN; not measured on AWS. |
-| `AWS::EC2::SubnetRouteTableAssociation.Id` | [AssociateRouteTable](https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_AssociateRouteTable.html) for an already associated subnet/route table pair may return the existing association ID; not measured on AWS. |
-| `AWS::EC2::VPCPeeringConnection.Id` | A duplicate [CreateVpcPeeringConnection](https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_CreateVpcPeeringConnection.html) request for the same VPC pair may return the existing connection; not measured on AWS. |
+| `AWS::EC2::Subnet.SubnetId` | (VpcId, CidrBlock) is unique. EC2 is believed to reject a duplicate rather than return it, but that is a behavior claim. First candidate to restore once measured. |
+| `AWS::EC2::NatGateway.NatGatewayId` | AllocationId can back only one NAT gateway. Second candidate to restore once measured. |
+| `AWS::EC2::EIP.PublicIp` / `AllocationId` | Address + PublicIpv4Pool or TransferAddress can name a specific address. |
+| `AWS::EC2::EgressOnlyInternetGateway.Id` | The sole input VpcId may act as a key. |
+| `AWS::EC2::TransitGatewayAttachment.Id` | (TransitGatewayId, VpcId) is unique. |
+| `AWS::EC2::VPCEndpoint.Id` | (VpcId, ServiceName) can be unique because of private DNS or gateway endpoint conflicts. |
+| `AWS::EC2::FlowLog.Id` | (ResourceId, TrafficType, destination) is unique. |
+| `AWS::ElasticLoadBalancingV2::Listener.ListenerArn` | (LoadBalancerArn, Port) is unique; CreateListener is documented idempotent for the same settings. |
+| `AWS::CloudFront::Distribution.Id` | Aliases (CNAMEs) are globally unique. |
+| `AWS::CloudFront::OriginAccessControl.Id` | Name is unique. |
+| `AWS::CloudFront::ResponseHeadersPolicy.Id` | Name is unique. |
+| `AWS::IdentityStore::Group.GroupId` | DisplayName is unique in the identity store. |
+| `AWS::IdentityStore::GroupMembership.MembershipId` | (GroupId, MemberId) is unique. |
+| `AWS::Organizations::Account.AccountId` | Email is unique. |
+| `AWS::Route53::HostedZone.Id` | Name is caller-chosen; a private zone conflicts on (Name, VPC). |
+| `AWS::SSO::PermissionSet.PermissionSetArn` | (InstanceArn, Name) is unique. |
+| `AWS::WAFv2::WebACL.Id` | (Name, Scope) is unique. |
 
-These five types supply neither W1 nor W2.
+Previously excluded identifiers and their reasons remain beside the allow-list.
+In particular, a create request may return an existing identifier for these types:
 
-`AWS::EC2::SecurityGroupIngress.Id` and `AWS::EC2::SecurityGroupEgress.Id` are
-both RequestDerived: neither cached CFN description/format establishes
-independence from the rule tuple; not measured on AWS. Neither supplies W1 or W2.
+| RequestDerived identifier | Existing-resource behavior |
+| --- | --- |
+| `AWS::ElasticLoadBalancingV2::LoadBalancer.LoadBalancerArn` | [CreateLoadBalancer](https://docs.aws.amazon.com/elasticloadbalancing/latest/APIReference/API_CreateLoadBalancer.html) is idempotent for the same name and settings and returns the existing load balancer, including its generated ARN suffix. |
+| `AWS::ElasticLoadBalancingV2::TargetGroup.TargetGroupArn` | [CreateTargetGroup](https://docs.aws.amazon.com/elasticloadbalancing/latest/APIReference/API_CreateTargetGroup.html) is idempotent for the same name and settings and returns the existing target group ARN. |
+| `AWS::SNS::Subscription.Arn` | [Subscribe](https://docs.aws.amazon.com/sns/latest/api/API_Subscribe.html) is idempotent for the same topic/protocol/endpoint and returns the existing subscription ARN. |
+| `AWS::EC2::SubnetRouteTableAssociation.Id` | [AssociateRouteTable](https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_AssociateRouteTable.html) for an already associated subnet/route table pair may return the existing association ID. |
+| `AWS::EC2::VPCPeeringConnection.Id` | A duplicate [CreateVpcPeeringConnection](https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_CreateVpcPeeringConnection.html) request for the same VPC pair may return the existing connection. |
+
+These five types supply neither W1 nor W2. The cached CFN description/format for
+`AWS::EC2::SecurityGroupIngress.Id` and `AWS::EC2::SecurityGroupEgress.Id` also fails
+to establish independence from the rule tuple, so both remain RequestDerived and
+supply neither W1 nor W2.
 
 Review every changed or newly generated primary identifier. A new read-only
-identifier supplies no evidence until explicitly allow-listed with a basis.
+identifier supplies no evidence until it meets the structural criterion and is
+explicitly allow-listed.
 The codegen test verifies that every entry names a cached type's declared,
 read-only primaryIdentifier component, so stale entries fail. A separate test
 checks the default for new types and new components of an allow-listed type.
@@ -96,27 +120,52 @@ read-only components without requiring a snapshot update.
 [create_ownership.rs](carina-provider-awscc/src/provider/create_ownership.rs)
 implements the failure policy. W1 is recomputed from a ServiceIssued component or
 an omitted Request component. W2 requires every component to be a supplied Request
-attribute and a not-found GetResource before the first CreateResource send. The
-provider persists that exact identifier as a defaulted read_absent token field
-across polling, resends, and restarts. Old tokens have no W2. Found or failed
-pre-reads still allow the create handler to run.
+attribute. For these identifiers, perform one best-effort GetResource immediately
+before each fresh client token is sent: the first create and every resend after a
+terminal failure. An explicit not-found result mints W2 for that identifier and
+client token together. A found, failed, denied, throttled, or malformed pre-read
+supplies no W2 and still allows sending, subject to the prior-attempt rule below.
 
-Every FAILED AlreadyExists is class A: it never records a resource or performs
-a failure read, on any attempt and with or without W1 or W2. A not-found pre-read
-before the first send cannot establish who created a resource between sends.
-Other terminal failures, expired-token reads, and issued send failures may
-record an identifier only with W1 or a matching W2. Refused failures with an absent
-resource leave no row; uncertain failures with evidence retain even an absent or
-failed read observation. Terminal failures without identifiers may schedule the
-existing message-based retry, but never leave a terminal request in flight.
-SUCCESS and its read-back continuation authorize the existing success path.
+Sent tokens persist W2 across polling and restarts, and failure evidence requires
+both its identifier and client token to match the request being decided.
+Never-sent NotIssuedCreate tokens carry no usable W2 and perform their own
+pre-read when sent later. Unconfirmed resends reuse the same client token and W2
+without another pre-read. Tokens from main without witness fields deserialize
+without W2; the unshipped witness formats need no compatibility.
 
-Create operation tokens ignore unknown fields, including terminal_retry in old
-serialized tokens; the field is no longer stored or consulted.
+A resend after a terminal failure may carry a distinct PriorSendWitness from the
+previous send. If the new pre-read finds the same identifier, and the previous
+FAILED/CANCEL_COMPLETE attempt had W2 and a code other than AlreadyExists, record
+that found observation without another CreateResource. The error explains that
+an earlier attempt of this create failed, but the resource now exists and was
+absent before that attempt, and includes the earlier status message. Without a
+matching prior witness, a found pre-read still allows sending. PriorSendWitness
+cannot serve as W2 for the new token's own failure.
+
+AlreadyExists takes precedence as class A for FAILED and CANCEL_COMPLETE: it never
+records a resource or performs a failure read, on any attempt and with or without
+W1 or W2. When its identifier is known, the error names the existing resource,
+states that this request did not create it, and offers removal or import while
+preserving AlreadyExists and the handler's status message. Other terminal
+failures, expired-token reads, and issued send failures may record an identifier
+only with W1 or that request's matching W2. Refused
+failures with an absent resource leave no row; uncertain failures with evidence
+retain even an absent or failed read observation. Terminal failures without
+identifiers may schedule the existing message-based retry, but never leave a
+terminal request in flight. If no retry is scheduled and the failed token has W2,
+read its W2 identifier once: found records the identifier with that observation;
+not found or a read error leaves no resource. SUCCESS and its read-back
+continuation authorize the existing success path.
+
 The native and WASM adapters require an opaque recording capability for success,
 partial success, and reporting an identifier after failure; a raw echoed identifier
-cannot provide it. A found resource without ownership evidence carries remediation
-and is never retryable, even if the handler reported throttling.
+cannot provide it. Without ownership evidence, a found resource's error names
+the identifier and offers removal or import. If the failure read errors, the error
+names the reported identifier, says its existence could not be checked, and offers
+removal or import if it exists. A not-found read leaves the plain failure text.
+These unrecorded failures with a known identifier and class A failures are never
+retryable, even if the handler reported throttling, including errors built through
+DeferredCreateError.
 
 Regenerate from the committed cache when changing this metadata:
 

@@ -23,9 +23,7 @@ use carina_plugin_sdk::PhasedToken;
 use carina_provider_protocol::{OperationKind, OperationStep, PendingPhase};
 use serde::{Deserialize, Serialize};
 
-use super::create_ownership::{
-    ClassifiedCreateFailure, CreateSucceeded, DeferredCreateError, ReadAbsentWitness,
-};
+use super::create_ownership::{ClassifiedCreateFailure, CreateSucceeded, DeferredCreateError};
 use super::read_back::{ReadBackContinuation, ReadFailure, UpdateReadBackContinuation};
 
 use super::{
@@ -75,9 +73,12 @@ impl From<String> for RequestToken {
 
 mod client_token {
     use super::{
-        DeferredCreateError, OperationStatus, PhasedToken, ProviderError, ReadAbsentWitness,
+        DeferredCreateError, HandlerErrorCode, OperationStatus, PhasedToken, ProviderError,
         ReadBackContinuation, RequestToken,
     };
+    use crate::schemas::config::AwsccSchemaConfig;
+    use carina_core::provider::AppliedIdentifier;
+    use carina_core::resource::{AbsoluteBindingAddress, NoPlaceholder, Resource};
     use serde::{Deserialize, Serialize};
 
     /// Opaque idempotency token for one logical CloudControl request.
@@ -264,14 +265,68 @@ mod client_token {
         }
     }
 
-    /// A create request that has not been sent.
+    /// W2 belongs to exactly one send's client token. Only `send_not_issued_create`
+    /// constructs it, immediately between that token's pre-read and send.
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    struct ReadAbsentWitness {
+        client_token: ClientToken,
+        identifier: String,
+    }
+
+    /// Evidence from a sent request, never an attachable witness for a new token.
+    #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub(crate) struct CreateSendEvidence {
+        // Main's in-flight tokens ignored client_token, including dead/invalid
+        // values. Use a new field so those tokens retain their decoding contract.
+        #[serde(
+            default,
+            rename = "sent_client_token",
+            skip_serializing_if = "Option::is_none"
+        )]
+        client_token: Option<ClientToken>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        read_absent: Option<Box<ReadAbsentWitness>>,
+    }
+
+    impl CreateSendEvidence {
+        pub(crate) fn absent_identifier(&self) -> Option<&str> {
+            self.read_absent.as_ref().and_then(|witness| {
+                (Some(&witness.client_token) == self.client_token.as_ref())
+                    .then_some(witness.identifier.as_str())
+            })
+        }
+
+        pub(crate) fn matches(&self, identifier: &AppliedIdentifier) -> bool {
+            self.absent_identifier() == Some(identifier.as_str())
+        }
+    }
+
+    /// A previous terminal attempt's W2 can stop a resend when its pre-read finds
+    /// the same identifier. It cannot become the new request's failure evidence.
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub(crate) struct PriorSendWitness {
+        witness: Box<ReadAbsentWitness>,
+        status_message: String,
+    }
+
+    impl PriorSendWitness {
+        pub(crate) fn matches(&self, identifier: &AppliedIdentifier) -> bool {
+            self.witness.identifier == identifier.as_str()
+        }
+
+        pub(crate) fn status_message(&self) -> &str {
+            &self.status_message
+        }
+    }
+
+    /// A create request that has not been sent. It carries no usable W2.
     #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
     pub struct NotIssuedCreate {
         attempt: u32,
         #[serde(default = "fresh_client_token")]
         client_token: ClientToken,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        read_absent: Option<ReadAbsentWitness>,
+        prior_send: Option<PriorSendWitness>,
         #[serde(default = "default_create_poll_after_secs")]
         poll_after_secs: u32,
     }
@@ -285,32 +340,27 @@ mod client_token {
             Self {
                 attempt: 0,
                 client_token: fresh_client_token(),
-                read_absent: None,
+                prior_send: None,
                 poll_after_secs: default_create_poll_after_secs(),
             }
         }
 
+        #[cfg(test)]
         pub(super) fn client_token(&self) -> &ClientToken {
             &self.client_token
         }
 
+        #[cfg(test)]
         pub(super) fn into_in_flight(
             self,
             request: RequestToken,
             identifier: Option<String>,
         ) -> InFlightCreateRequest {
-            InFlightCreateRequest::new(
-                request,
-                self.attempt,
-                identifier,
-                self.poll_after_secs,
-                self.read_absent,
-            )
-        }
-
-        pub(crate) fn with_read_absent(mut self, witness: Option<ReadAbsentWitness>) -> Self {
-            self.read_absent = witness;
-            self
+            PreparedCreate {
+                token: self,
+                read_absent: None,
+            }
+            .into_in_flight(request, identifier)
         }
 
         pub(crate) fn into_not_applied(self, error: ProviderError) -> NotAppliedCreate {
@@ -323,7 +373,55 @@ mod client_token {
         ) -> NotAppliedCreate {
             NotAppliedCreate {
                 error,
-                read_absent: self.read_absent,
+                evidence: CreateSendEvidence::default(),
+            }
+        }
+    }
+
+    /// Ephemeral send state. Its fields are private and it is never serialized.
+    /// Production construction occurs only inside the pre-read-and-send function.
+    pub(super) struct PreparedCreate {
+        token: NotIssuedCreate,
+        read_absent: Option<Box<ReadAbsentWitness>>,
+    }
+
+    impl PreparedCreate {
+        pub(super) fn client_token(&self) -> &ClientToken {
+            &self.token.client_token
+        }
+
+        pub(super) fn into_not_issued(self) -> NotIssuedCreate {
+            // A send proven not issued must pre-read again when it is sent later.
+            self.token
+        }
+
+        pub(super) fn into_in_flight(
+            self,
+            request: RequestToken,
+            identifier: Option<String>,
+        ) -> InFlightCreateRequest {
+            InFlightCreateRequest::new(
+                request,
+                self.token.attempt,
+                identifier,
+                self.token.poll_after_secs,
+                CreateSendEvidence {
+                    client_token: Some(self.token.client_token),
+                    read_absent: self.read_absent,
+                },
+            )
+        }
+
+        pub(super) fn into_not_applied_deferred(
+            self,
+            error: DeferredCreateError,
+        ) -> NotAppliedCreate {
+            NotAppliedCreate {
+                error,
+                evidence: CreateSendEvidence {
+                    client_token: Some(self.token.client_token),
+                    read_absent: self.read_absent,
+                },
             }
         }
     }
@@ -335,7 +433,7 @@ mod client_token {
         resends: u32,
         client_token: ClientToken,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        read_absent: Option<ReadAbsentWitness>,
+        read_absent: Option<Box<ReadAbsentWitness>>,
         #[serde(default = "default_create_poll_after_secs")]
         poll_after_secs: u32,
     }
@@ -363,7 +461,10 @@ mod client_token {
                 self.attempt,
                 identifier,
                 self.poll_after_secs,
-                self.read_absent.clone(),
+                CreateSendEvidence {
+                    client_token: Some(self.client_token.clone()),
+                    read_absent: self.read_absent.clone(),
+                },
             )
         }
     }
@@ -373,8 +474,8 @@ mod client_token {
     pub struct InFlightCreateRequest {
         request: RequestToken,
         attempt: u32,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        read_absent: Option<ReadAbsentWitness>,
+        #[serde(flatten)]
+        evidence: Box<CreateSendEvidence>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         identifier: Option<String>,
         #[serde(default = "default_create_poll_after_secs")]
@@ -399,19 +500,19 @@ mod client_token {
             attempt: u32,
             identifier: Option<String>,
             poll_after_secs: u32,
-            read_absent: Option<ReadAbsentWitness>,
+            evidence: CreateSendEvidence,
         ) -> Self {
             Self {
                 request,
                 attempt,
                 identifier,
                 poll_after_secs,
-                read_absent,
+                evidence: Box::new(evidence),
             }
         }
 
-        pub(crate) fn read_absent(&self) -> Option<&ReadAbsentWitness> {
-            self.read_absent.as_ref()
+        pub(crate) fn send_evidence(&self) -> &CreateSendEvidence {
+            &self.evidence
         }
 
         pub(super) fn with_identifier(self, identifier: Option<String>) -> Self {
@@ -450,15 +551,32 @@ mod client_token {
             self.request.identifier()
         }
 
-        pub(crate) fn read_absent(&self) -> Option<&ReadAbsentWitness> {
-            self.request.read_absent()
+        pub(crate) fn send_evidence(&self) -> &CreateSendEvidence {
+            self.request.send_evidence()
         }
 
-        pub(crate) fn retry_after_terminal_failure(self) -> NotIssuedCreate {
+        pub(crate) fn retry_after_terminal_failure(
+            self,
+            code: Option<&HandlerErrorCode>,
+            status_message: String,
+        ) -> NotIssuedCreate {
+            let prior_send = if code.is_some_and(|code| code.as_str() == "AlreadyExists")
+                || self.request.evidence.absent_identifier().is_none()
+            {
+                None
+            } else {
+                self.request
+                    .evidence
+                    .read_absent
+                    .map(|witness| PriorSendWitness {
+                        witness,
+                        status_message,
+                    })
+            };
             NotIssuedCreate {
                 attempt: self.request.attempt + 1,
                 client_token: fresh_client_token(),
-                read_absent: self.request.read_absent,
+                prior_send,
                 poll_after_secs: self.request.poll_after_secs,
             }
         }
@@ -469,7 +587,7 @@ mod client_token {
     #[doc(hidden)]
     pub struct NotAppliedCreate {
         error: DeferredCreateError,
-        read_absent: Option<ReadAbsentWitness>,
+        evidence: CreateSendEvidence,
     }
 
     impl NotAppliedCreate {
@@ -480,12 +598,12 @@ mod client_token {
         pub(crate) fn terminal(error: ProviderError) -> Self {
             Self {
                 error: DeferredCreateError::provider(error),
-                read_absent: None,
+                evidence: CreateSendEvidence::default(),
             }
         }
 
-        pub(crate) fn into_parts(self) -> (DeferredCreateError, Option<ReadAbsentWitness>) {
-            (self.error, self.read_absent)
+        pub(crate) fn into_parts(self) -> (DeferredCreateError, CreateSendEvidence) {
+            (self.error, self.evidence)
         }
 
         pub(crate) fn for_resource(self, id: carina_core::resource::ResourceId) -> Self {
@@ -727,6 +845,7 @@ mod client_token {
         fn resend(&self, resends: u32) -> Self;
     }
 
+    #[cfg(test)]
     impl NotIssuedPhase for NotIssuedCreate {
         type Unconfirmed = UnconfirmedCreate;
 
@@ -745,6 +864,29 @@ mod client_token {
                 resends,
                 client_token: self.client_token,
                 poll_after_secs: self.poll_after_secs,
+                read_absent: None,
+            }
+        }
+    }
+
+    impl NotIssuedPhase for PreparedCreate {
+        type Unconfirmed = UnconfirmedCreate;
+
+        fn attempt(&self) -> u32 {
+            self.token.attempt
+        }
+
+        fn retry_not_issued(mut self) -> Self {
+            self.token.attempt += 1;
+            self
+        }
+
+        fn into_unconfirmed(self, resends: u32) -> Self::Unconfirmed {
+            UnconfirmedCreate {
+                attempt: self.token.attempt,
+                resends,
+                client_token: self.token.client_token,
+                poll_after_secs: self.token.poll_after_secs,
                 read_absent: self.read_absent,
             }
         }
@@ -801,6 +943,48 @@ mod client_token {
         }
     }
 
+    impl super::AwsccProvider {
+        /// A fresh token's pre-read and send are inseparable. No caller can
+        /// construct PreparedCreate or attach another request's W2 to it.
+        pub(crate) async fn send_not_issued_create(
+            &self,
+            resource: &Resource<impl Sized, NoPlaceholder, AbsoluteBindingAddress, impl Sized>,
+            config: &AwsccSchemaConfig,
+            desired_state: serde_json::Value,
+            token: NotIssuedCreate,
+        ) -> Result<super::CcCreateSend, NotAppliedCreate> {
+            use super::super::create_ownership::{CreatePreRead, record_prior_send_found};
+            let retry_policy = Self::request_retry_policy(
+                config.schema.as_schema().operation_config(),
+                "creating",
+                "Failed to resend create resource; the outcome of the earlier send is unknown",
+            );
+            let read_absent = match self.pre_read_create(config, resource).await {
+                CreatePreRead::Absent(identifier) => Some(Box::new(ReadAbsentWitness {
+                    client_token: token.client_token.clone(),
+                    identifier: identifier.as_str().to_string(),
+                })),
+                CreatePreRead::Found { identifier, read } => {
+                    if let Some(prior) = token.prior_send.as_ref()
+                        && let Some(record) =
+                            record_prior_send_found(resource, prior, identifier, read)
+                    {
+                        return Ok(record);
+                    }
+                    None
+                }
+                CreatePreRead::Unavailable => None,
+            };
+            self.issue_not_issued_create(
+                config.aws_type_name,
+                desired_state,
+                PreparedCreate { token, read_absent },
+                retry_policy,
+            )
+            .await
+        }
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
@@ -815,7 +999,7 @@ mod client_token {
                 3,
                 None,
                 super::super::POLL_AFTER_SECS,
-                None,
+                CreateSendEvidence::default(),
             )
         }
 
@@ -885,63 +1069,77 @@ mod client_token {
         }
 
         #[test]
-        fn read_absent_witness_survives_every_create_phase_and_resend() {
-            let token: NotIssuedCreate = serde_json::from_value(serde_json::json!({
-                "attempt": 0, "client_token": "witness-token", "read_absent": "policy|role"
+        fn w2_is_kept_for_the_same_token_and_becomes_only_prior_evidence_on_retry() {
+            let unconfirmed: UnconfirmedCreate = serde_json::from_value(serde_json::json!({
+                "attempt": 0, "resends": 1, "client_token": "witness-token",
+                "read_absent": {"client_token": "witness-token", "identifier": "policy|role"}
             }))
             .unwrap();
-            let unconfirmed = token.clone().into_unconfirmed(1).resend(2);
-            let accepted = unconfirmed
-                .to_in_flight(RequestToken::from("accepted"), Some("policy|role".into()));
-            let retried =
-                TerminallyFailedCreate::from_status(accepted.clone(), OperationStatus::Failed)
-                    .unwrap()
-                    .retry_after_terminal_failure();
-            let retried_accepted = retried
-                .clone()
-                .into_in_flight(RequestToken::from("retried"), None);
-            for operation in [
-                token.into(),
-                unconfirmed.into(),
-                accepted.into(),
-                retried.into(),
-                retried_accepted.into(),
-            ] {
+            let unconfirmed = unconfirmed.resend(2);
+            let accepted = unconfirmed.to_in_flight(RequestToken::from("accepted"), None);
+            assert_eq!(
+                accepted.send_evidence().absent_identifier(),
+                Some("policy|role")
+            );
+            for operation in [unconfirmed.into(), accepted.clone().into()] {
                 let token = CcCreateToken::Operation(operation);
                 let json = serde_json::to_value(&token).unwrap();
-                assert_eq!(json["read_absent"], "policy|role");
+                assert_eq!(
+                    json["read_absent"]["client_token"],
+                    *json
+                        .get("sent_client_token")
+                        .unwrap_or(&json["client_token"])
+                );
                 assert_eq!(
                     serde_json::from_value::<CcCreateToken>(json).unwrap(),
                     token
                 );
             }
+            let retried = TerminallyFailedCreate::from_status(accepted, OperationStatus::Failed)
+                .unwrap()
+                .retry_after_terminal_failure(None, "earlier failure".into());
+            let json = serde_json::to_value(&retried).unwrap();
+            assert!(json.get("read_absent").is_none());
+            assert_ne!(
+                json["client_token"],
+                json["prior_send"]["witness"]["client_token"]
+            );
+            let retried: NotIssuedCreate = serde_json::from_value(json).unwrap();
+            // NotIssuedCreate has no W2 field or witness attachment API. Even
+            // the test-only transition cannot promote PriorSendWitness into W2.
+            let accepted = retried.into_in_flight(RequestToken::from("retried"), None);
+            assert_eq!(accepted.send_evidence().absent_identifier(), None);
         }
 
         #[test]
-        fn legacy_terminal_retry_field_is_ignored_in_every_create_phase() {
-            // These operation payloads deliberately allow unknown fields; old
-            // tokens must not recover the previous AlreadyExists exception.
-            for mut legacy in [
-                serde_json::json!({
-                    "phase": "not_issued", "attempt": 1,
-                    "client_token": "legacy-create", "read_absent": "role"
-                }),
-                serde_json::json!({
-                    "phase": "unconfirmed", "attempt": 1, "resends": 1,
-                    "client_token": "legacy-create", "read_absent": "role"
-                }),
-                serde_json::json!({
-                    "phase": "in_flight", "attempt": 1, "request": "legacy-request",
-                    "identifier": "role", "read_absent": "role"
-                }),
+        fn mismatched_serialized_w2_client_token_never_supplies_evidence() {
+            let accepted: InFlightCreateRequest = serde_json::from_value(serde_json::json!({
+                "attempt": 1, "request": "request-two", "sent_client_token": "token-two",
+                "read_absent": {"client_token": "token-one", "identifier": "role"}
+            }))
+            .unwrap();
+            assert!(
+                !accepted
+                    .send_evidence()
+                    .matches(&AppliedIdentifier::new("role").unwrap())
+            );
+            let retried = TerminallyFailedCreate::from_status(accepted, OperationStatus::Failed)
+                .unwrap()
+                .retry_after_terminal_failure(None, "earlier failure".into());
+            assert!(retried.prior_send.is_none());
+        }
+
+        #[test]
+        fn main_tokens_without_witnesses_deserialize_in_every_create_phase() {
+            for json in [
+                serde_json::json!({"phase":"not_issued", "attempt":0, "client_token":"main"}),
+                serde_json::json!({"phase":"unconfirmed", "attempt":0, "resends":1, "client_token":"main"}),
+                serde_json::json!({"phase":"in_flight", "attempt":0, "request":"main"}),
             ] {
-                let expected: CcCreateToken = serde_json::from_value(legacy.clone()).unwrap();
-                legacy["terminal_retry"] = serde_json::json!(true);
-                let decoded: CcCreateToken = serde_json::from_value(legacy).unwrap();
-                assert_eq!(decoded, expected);
-                let encoded = serde_json::to_value(decoded).unwrap();
-                assert!(encoded.get("terminal_retry").is_none());
-                assert_eq!(encoded["read_absent"], "role");
+                let token: CcCreateToken = serde_json::from_value(json).unwrap();
+                let encoded = serde_json::to_value(token).unwrap();
+                assert!(encoded.get("read_absent").is_none());
+                assert!(encoded.get("prior_send").is_none());
             }
         }
 
@@ -959,13 +1157,13 @@ mod client_token {
     }
 }
 
-pub(crate) use client_token::TerminallyFailedCreate;
 pub use client_token::{
     CcCreateOperation, CcCreateToken, CcRequestPhase, ClientToken, InFlightCreateRequest,
     InFlightRequest, NotAppliedCreate, NotIssuedCreate, NotIssuedRequest, UnconfirmedCreate,
     UnconfirmedRequest,
 };
-use client_token::{NotIssuedPhase, TerminallyFailedRequest, UnconfirmedPhase};
+pub(crate) use client_token::{CreateSendEvidence, PriorSendWitness, TerminallyFailedCreate};
+use client_token::{NotIssuedPhase, PreparedCreate, TerminallyFailedRequest, UnconfirmedPhase};
 
 /// Continuation state for a CloudControl update operation.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1063,6 +1261,11 @@ enum RequestStatusStep {
 #[derive(Debug)]
 pub(crate) enum CcCreateSend {
     Pending(CcCreatePending),
+    Record {
+        identifier: super::create_ownership::RecordableCreateIdentifier,
+        observation: carina_core::provider::Observation,
+        error: ProviderError,
+    },
     Preserve {
         token: UnconfirmedCreate,
         error: InFlightCreate,
@@ -1320,23 +1523,6 @@ impl AwsccProvider {
         }
     }
 
-    /// Send a create that is proven not to have been issued.
-    pub(crate) async fn send_not_issued_create(
-        &self,
-        type_name: &str,
-        desired_state: serde_json::Value,
-        operation_config: Option<&carina_core::schema::OperationConfig>,
-        token: NotIssuedCreate,
-    ) -> Result<CcCreateSend, NotAppliedCreate> {
-        let retry_policy = Self::request_retry_policy(
-            operation_config,
-            "creating",
-            "Failed to resend create resource; the outcome of the earlier send is unknown",
-        );
-        self.issue_not_issued_create(type_name, desired_state, token, retry_policy)
-            .await
-    }
-
     /// Resend a create whose previous send may have been accepted.
     pub(crate) async fn send_unconfirmed_create(
         &self,
@@ -1386,7 +1572,7 @@ impl AwsccProvider {
         &self,
         type_name: &str,
         desired_state: serde_json::Value,
-        token: NotIssuedCreate,
+        token: PreparedCreate,
         retry_policy: RetryPolicy,
     ) -> Result<CcCreateSend, NotAppliedCreate> {
         let result = self
@@ -1441,7 +1627,7 @@ impl AwsccProvider {
                         pending,
                         delay_secs,
                     } => Ok(CcCreateSend::Pending(CcCreatePending {
-                        token: pending.into(),
+                        token: pending.into_not_issued().into(),
                         poll_after_secs: delay_secs,
                     })),
                     NotIssuedDecision::Unconfirmed {

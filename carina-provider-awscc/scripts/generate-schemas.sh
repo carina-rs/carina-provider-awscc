@@ -230,10 +230,7 @@ for DIR in "$OUTPUT_DIR"/*/; do
     SVC=$(basename "$DIR")
     case " $SERVICES " in
         *" $SVC "*) ;;
-        *)
-            find "$DIR" -type f -name '*.rs' -delete
-            find "$DIR" -depth -type d -empty -delete
-            ;;
+        *) rm -rf "$DIR" ;;
     esac
 done
 

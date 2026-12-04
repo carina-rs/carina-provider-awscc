@@ -6,10 +6,11 @@ use carina_aws_types::sdk::cloudcontrol::types::{
 use carina_core::provider::{AppliedIdentifier, Observation, ProviderError, ReadOutcome};
 use carina_core::provider_text::{ProviderText, Retryability};
 use carina_core::resource::{AbsoluteBindingAddress, NoPlaceholder, Resource};
-use serde::{Deserialize, Serialize};
 
 use super::AwsccProvider;
-use super::cloudcontrol::{NotIssuedCreate, TerminallyFailedCreate};
+use super::cloudcontrol::{
+    CcCreateSend, CreateSendEvidence, NotIssuedCreate, PriorSendWitness, TerminallyFailedCreate,
+};
 use super::error_helpers::{CloudControlOperationFailure, CreateOwnershipConflict};
 use super::operations::{
     canonicalize_identifier, cloudcontrol_create_failure, create_max_attempts, create_retry_delay,
@@ -72,11 +73,6 @@ impl CreateSucceeded {
     }
 }
 
-/// W2 is minted only by a successful not-found pre-read (or token deserialization).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct ReadAbsentWitness(String);
-
 #[derive(Debug)]
 enum OwnershipEvidence {
     ServiceIssued,
@@ -123,12 +119,12 @@ pub(crate) fn has_service_issued_identifier(
 fn evidence_for(
     config: &AwsccSchemaConfig,
     resource: &Resource<impl Sized, NoPlaceholder, AbsoluteBindingAddress, impl Sized>,
-    witness: Option<&ReadAbsentWitness>,
+    sent: &CreateSendEvidence,
     identifier: &AppliedIdentifier,
 ) -> Option<OwnershipEvidence> {
     if has_service_issued_identifier(config, resource) {
         Some(OwnershipEvidence::ServiceIssued)
-    } else if witness.is_some_and(|witness| witness.0 == identifier.as_str()) {
+    } else if sent.matches(identifier) {
         Some(OwnershipEvidence::ReadAbsent)
     } else {
         None
@@ -144,8 +140,10 @@ struct FailureDetails {
 
 #[derive(Debug)]
 enum FailureClass {
-    // No identifier, request token or witness survives classification as A.
-    PreExisting,
+    // Keep only the identifier for remediation, never a request token or witness.
+    PreExisting {
+        identifier: Option<AppliedIdentifier>,
+    },
     Other {
         failure: TerminallyFailedCreate,
         policy: FailureReadPolicy,
@@ -178,16 +176,24 @@ impl ClassifiedCreateFailure {
         // CANCEL_COMPLETE was not measured on AWS; its uncertain classification
         // follows the handler contract. The branches below distinguish the
         // measured codes from the remaining, unmeasured contract decisions.
-        let class = if matches!(details.status, OperationStatus::CancelComplete) {
+        let class = if details
+            .code
+            .as_ref()
+            .is_some_and(|code| code.as_str() == "AlreadyExists")
+        {
+            FailureClass::PreExisting {
+                identifier: failure
+                    .identifier()
+                    .or_else(|| failure.send_evidence().absent_identifier())
+                    .and_then(|id| AppliedIdentifier::new(id).ok()),
+            }
+        } else if matches!(details.status, OperationStatus::CancelComplete) {
             FailureClass::Other {
                 failure,
                 policy: FailureReadPolicy::Uncertain,
             }
         } else {
             match details.code.as_ref().map(HandlerErrorCode::as_str) {
-                // A pre-read before the first send cannot identify who created
-                // the resource between sends, even when its W2 witness matches.
-                Some("AlreadyExists") => FailureClass::PreExisting,
                 // Measured with the same versions, region and date above:
                 // IAM Role invalid principal -> InvalidRequest, echoed name,
                 // GetResource not found; IAM RolePolicy missing role -> NotFound,
@@ -230,7 +236,7 @@ pub(crate) enum FailureReadPolicy {
 /// Keep SDK failures typed until the ownership verdict is known, so the
 /// remediation can wrap the original SDK cause without flattening its text.
 pub(crate) struct DeferredCreateError(
-    Box<dyn FnOnce(Option<String>) -> ProviderError + Send + Sync>,
+    Box<dyn FnOnce(Option<CreateOwnershipConflict>) -> ProviderError + Send + Sync>,
 );
 
 impl std::fmt::Debug for DeferredCreateError {
@@ -241,7 +247,7 @@ impl std::fmt::Debug for DeferredCreateError {
 
 impl DeferredCreateError {
     pub(crate) fn new(
-        build: impl FnOnce(Option<String>) -> ProviderError + Send + Sync + 'static,
+        build: impl FnOnce(Option<CreateOwnershipConflict>) -> ProviderError + Send + Sync + 'static,
     ) -> Self {
         Self(Box::new(build))
     }
@@ -249,10 +255,10 @@ impl DeferredCreateError {
     pub(crate) fn provider(error: ProviderError) -> Self {
         Self::new(move |conflict| match conflict {
             None => error,
-            Some(identifier) => {
+            Some(conflict) => {
                 let remediation = CloudControlOperationFailure::CreateNotOwned {
                     status_message: "Cloud Control create outcome could not be confirmed".into(),
-                    conflict: CreateOwnershipConflict::new(identifier),
+                    conflict,
                 };
                 ProviderError::api_error_caused_by(
                     ProviderText::new(remediation.to_string()),
@@ -271,9 +277,10 @@ impl DeferredCreateError {
         Self::new(move |conflict| (self.0)(conflict).for_resource(id))
     }
 
-    fn finish(self, recorded: bool, conflict: Option<&AppliedIdentifier>) -> ProviderError {
-        let error = (self.0)(conflict.map(|id| id.as_str().to_string()));
-        if recorded {
+    fn finish(self, recorded: bool, conflict: Option<CreateOwnershipConflict>) -> ProviderError {
+        let has_conflict = conflict.is_some();
+        let error = (self.0)(conflict);
+        if recorded || has_conflict {
             error.with_retryability(Retryability::Unclassified)
         } else {
             error
@@ -291,7 +298,7 @@ impl FailureError {
         self,
         id: &carina_core::resource::ResourceId,
         recorded: bool,
-        conflict: Option<&AppliedIdentifier>,
+        conflict: Option<CreateOwnershipConflict>,
     ) -> ProviderError {
         match self {
             Self::Terminal(details) => cloudcontrol_create_failure(
@@ -309,8 +316,25 @@ impl FailureError {
 
 struct FailureObservation<'a> {
     identifier: AppliedIdentifier,
-    witness: Option<&'a ReadAbsentWitness>,
+    sent: &'a CreateSendEvidence,
     error: FailureError,
+}
+
+#[derive(Clone, Copy)]
+enum CreateExistence {
+    Found,
+    NotFound,
+    Unknown,
+}
+
+impl From<&Observation> for CreateExistence {
+    fn from(observation: &Observation) -> Self {
+        match observation {
+            Observation::Read(ReadOutcome::Found { .. }) => Self::Found,
+            Observation::Read(ReadOutcome::NotFound { .. }) => Self::NotFound,
+            Observation::ReadFailed(_) => Self::Unknown,
+        }
+    }
 }
 
 pub(crate) enum CreateOwnershipDecision {
@@ -343,25 +367,65 @@ pub(crate) enum UnknownCreateDecision {
     Pending,
 }
 
+pub(super) enum CreatePreRead {
+    Absent(AppliedIdentifier),
+    Found {
+        identifier: AppliedIdentifier,
+        read: ReadOutcome,
+    },
+    Unavailable,
+}
+
+pub(super) fn record_prior_send_found(
+    resource: &Resource<impl Sized, NoPlaceholder, AbsoluteBindingAddress, impl Sized>,
+    prior: &PriorSendWitness,
+    identifier: AppliedIdentifier,
+    read: ReadOutcome,
+) -> Option<CcCreateSend> {
+    (prior.matches(&identifier) && matches!(read, ReadOutcome::Found { .. })).then(|| CcCreateSend::Record {
+        identifier: RecordableCreateIdentifier::witnessed(identifier, OwnershipEvidence::ReadAbsent),
+        observation: Observation::Read(read),
+        error: ProviderError::api_error(format!(
+            "An earlier attempt of this create failed, but the resource now exists and was absent before that attempt. Earlier failure: {}",
+            prior.status_message()
+        ))
+        .with_operation("cloudcontrol.CreateResource")
+        .for_resource(resource.id.clone()),
+    })
+}
+
 impl AwsccProvider {
-    pub(crate) async fn witness_before_create(
+    pub(super) async fn pre_read_create(
         &self,
         config: &AwsccSchemaConfig,
         resource: &Resource<impl Sized, NoPlaceholder, AbsoluteBindingAddress, impl Sized>,
-    ) -> Option<ReadAbsentWitness> {
+    ) -> CreatePreRead {
         if ownership_plan(config, |name| resource.get_attr(name).is_some())
             != OwnershipPlan::PreRead
         {
-            return None;
+            return CreatePreRead::Unavailable;
         }
         let attributes = resource
             .attributes
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        let identifier = canonicalize_identifier(config, &resource.id, &attributes)
+        let Some(identifier) = canonicalize_identifier(config, &resource.id, &attributes)
             .ok()
-            .flatten()?;
+            .flatten()
+        else {
+            return CreatePreRead::Unavailable;
+        };
+        self.read_create_identifier_once(resource, config, identifier)
+            .await
+    }
+
+    async fn read_create_identifier_once(
+        &self,
+        resource: &Resource<impl Sized, NoPlaceholder, AbsoluteBindingAddress, impl Sized>,
+        config: &AwsccSchemaConfig,
+        identifier: AppliedIdentifier,
+    ) -> CreatePreRead {
         // Ownership policy: one best-effort send, and only an explicit resource
         // absence can mint W2. A malformed success or a missing handler does not
         // prove that the identifier was absent. This is not an AWS measurement.
@@ -384,9 +448,30 @@ impl AwsccProvider {
                     .as_service_error()
                     .is_some_and(|error| error.is_resource_not_found_exception()) =>
             {
-                Some(ReadAbsentWitness(identifier.as_str().to_string()))
+                CreatePreRead::Absent(identifier)
             }
-            Ok(_) | Err(_) => None,
+            Ok(response) => {
+                let props = response
+                    .resource_description()
+                    .and_then(|description| description.properties())
+                    .and_then(|properties| {
+                        serde_json::from_str::<serde_json::Value>(properties).ok()
+                    })
+                    .filter(serde_json::Value::is_object);
+                let Some(props) = props else {
+                    return CreatePreRead::Unavailable;
+                };
+                match self
+                    .read_resource_properties(&resource.id, &identifier, config, &props)
+                    .await
+                {
+                    Ok(read @ ReadOutcome::Found { .. }) => {
+                        CreatePreRead::Found { identifier, read }
+                    }
+                    Ok(_) | Err(_) => CreatePreRead::Unavailable,
+                }
+            }
+            Err(_) => CreatePreRead::Unavailable,
         }
     }
 
@@ -398,20 +483,26 @@ impl AwsccProvider {
         fallback: Option<AppliedIdentifier>,
     ) -> FailedCreateDecision {
         let ClassifiedCreateFailure { class, details } = classified;
-        let FailureClass::Other { failure, policy } = class else {
-            return FailedCreateDecision::NoResource(FailureError::Terminal(details).finish(
-                &resource.id,
-                false,
-                None,
-            ));
-        };
+        let (failure, policy) =
+            match class {
+                FailureClass::PreExisting { identifier } => {
+                    let conflict = identifier.or(fallback).map(|identifier| {
+                        CreateOwnershipConflict::AlreadyExists {
+                            identifier: identifier.as_str().to_string(),
+                        }
+                    });
+                    return FailedCreateDecision::NoResource(
+                        FailureError::Terminal(details).finish(&resource.id, false, conflict),
+                    );
+                }
+                FailureClass::Other { failure, policy } => (failure, policy),
+            };
         let identifier = failure
             .identifier()
             .and_then(|id| AppliedIdentifier::new(id).ok())
             .or(fallback);
         if let Some(identifier) = identifier {
             let observation = self.observe_create_resource(resource, &identifier).await;
-            let found = matches!(observation, Observation::Read(ReadOutcome::Found { .. }));
             let absent = matches!(observation, Observation::Read(ReadOutcome::NotFound { .. }));
             let record = match policy {
                 FailureReadPolicy::Refused => !absent,
@@ -422,10 +513,10 @@ impl AwsccProvider {
                 config,
                 FailureObservation {
                     identifier,
-                    witness: failure.read_absent(),
+                    sent: failure.send_evidence(),
                     error: FailureError::Terminal(details),
                 },
-                found,
+                CreateExistence::from(&observation),
                 record,
             ) {
                 CreateOwnershipDecision::NoResource(error) => {
@@ -446,10 +537,30 @@ impl AwsccProvider {
         {
             let delay = create_retry_delay(failure.attempt());
             FailedCreateDecision::Retry {
-                token: failure.retry_after_terminal_failure(),
+                token: failure.retry_after_terminal_failure(details.code.as_ref(), details.message),
                 poll_after_secs: delay,
             }
         } else {
+            // A terminal event can omit its identifier even after creating the
+            // resource. Only this failed token's W2 may supply the missing ID,
+            // and only a found read authorizes recording on this path.
+            if let Some(identifier) = failure
+                .send_evidence()
+                .absent_identifier()
+                .and_then(|id| AppliedIdentifier::new(id).ok())
+                && let CreatePreRead::Found { identifier, read } = self
+                    .read_create_identifier_once(resource, config, identifier)
+                    .await
+            {
+                return FailedCreateDecision::Record {
+                    identifier: RecordableCreateIdentifier::witnessed(
+                        identifier,
+                        OwnershipEvidence::ReadAbsent,
+                    ),
+                    observation: Observation::Read(read),
+                    error: FailureError::Terminal(details).finish(&resource.id, true, None),
+                };
+            }
             FailedCreateDecision::NoResource(FailureError::Terminal(details).finish(
                 &resource.id,
                 false,
@@ -463,7 +574,7 @@ impl AwsccProvider {
         resource: &Resource<impl Sized, NoPlaceholder, AbsoluteBindingAddress, impl Sized>,
         config: &AwsccSchemaConfig,
         identifier: AppliedIdentifier,
-        witness: Option<&ReadAbsentWitness>,
+        sent: &CreateSendEvidence,
         error: DeferredCreateError,
     ) -> UnknownCreateDecision {
         let read = match self.read_resource(&resource.id, &identifier).await {
@@ -476,10 +587,14 @@ impl AwsccProvider {
             config,
             FailureObservation {
                 identifier,
-                witness,
+                sent,
                 error: FailureError::Other(error),
             },
-            found,
+            if found {
+                CreateExistence::Found
+            } else {
+                CreateExistence::NotFound
+            },
             found,
         ) {
             CreateOwnershipDecision::NoResource(error) => UnknownCreateDecision::NoResource(error),
@@ -494,20 +609,19 @@ impl AwsccProvider {
         resource: &Resource<impl Sized, NoPlaceholder, AbsoluteBindingAddress, impl Sized>,
         config: &AwsccSchemaConfig,
         identifier: AppliedIdentifier,
-        witness: Option<&ReadAbsentWitness>,
+        sent: &CreateSendEvidence,
         error: DeferredCreateError,
     ) -> (CreateOwnershipDecision, Observation) {
         let observation = self.observe_create_resource(resource, &identifier).await;
-        let found = matches!(observation, Observation::Read(ReadOutcome::Found { .. }));
         let decision = self.decide_create_ownership(
             resource,
             config,
             FailureObservation {
                 identifier,
-                witness,
+                sent,
                 error: FailureError::Other(error),
             },
-            found,
+            CreateExistence::from(&observation),
             true,
         );
         (decision, observation)
@@ -531,26 +645,46 @@ impl AwsccProvider {
         resource: &Resource<impl Sized, NoPlaceholder, AbsoluteBindingAddress, impl Sized>,
         config: &AwsccSchemaConfig,
         failure: FailureObservation<'_>,
-        found: bool,
+        existence: CreateExistence,
         record: bool,
     ) -> CreateOwnershipDecision {
         let FailureObservation {
             identifier,
-            witness,
+            sent,
             error,
         } = failure;
-        let evidence = evidence_for(config, resource, witness, &identifier);
+        let evidence = evidence_for(config, resource, sent, &identifier);
         let unowned = evidence.is_none();
         match evidence {
             Some(evidence) if record => CreateOwnershipDecision::Record {
                 error: error.finish(&resource.id, true, None),
                 identifier: RecordableCreateIdentifier::witnessed(identifier, evidence),
             },
-            _ => CreateOwnershipDecision::NoResource(error.finish(
-                &resource.id,
-                false,
-                (found && unowned).then_some(&identifier),
-            )),
+            _ => {
+                let conflict = if unowned {
+                    match existence {
+                        CreateExistence::Found => {
+                            Some(CreateOwnershipConflict::new(identifier.as_str()))
+                        }
+                        CreateExistence::Unknown => {
+                            Some(CreateOwnershipConflict::ExistenceUnknown {
+                                identifier: identifier.as_str().to_string(),
+                            })
+                        }
+                        CreateExistence::NotFound => None,
+                    }
+                } else {
+                    None
+                };
+                let error = error.finish(&resource.id, false, conflict);
+                // Do not let an automatic retry hide a known, unowned identifier.
+                let error = if unowned {
+                    error.with_retryability(Retryability::Unclassified)
+                } else {
+                    error
+                };
+                CreateOwnershipDecision::NoResource(error)
+            }
         }
     }
 }
@@ -558,6 +692,43 @@ impl AwsccProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deferred_ownership_conflict_is_never_retryable() {
+        use carina_core::test_utils::provider_text::BindProviderText as _;
+        for recorded in [false, true] {
+            for conflict in [
+                None,
+                Some(CreateOwnershipConflict::new("existing-role")),
+                Some(CreateOwnershipConflict::ExistenceUnknown {
+                    identifier: "existing-role".into(),
+                }),
+                Some(CreateOwnershipConflict::AlreadyExists {
+                    identifier: "existing-role".into(),
+                }),
+            ] {
+                let has_conflict = conflict.is_some();
+                let error = DeferredCreateError::new(|conflict| {
+                    ProviderError::api_error(format!("deferred conflict: {conflict:?}"))
+                        .with_retryability(Retryability::Transient)
+                })
+                .finish(recorded, conflict)
+                .into_host_for_test();
+                assert_eq!(error.is_transient(), !recorded && !has_conflict);
+                assert_eq!(
+                    error.retryability(),
+                    if recorded || has_conflict {
+                        Retryability::Unclassified
+                    } else {
+                        Retryability::Transient
+                    }
+                );
+                if has_conflict {
+                    assert!(error.to_string().contains("existing-role"));
+                }
+            }
+        }
+    }
 
     #[test]
     fn named_type_ownership_plans_follow_identifier_origins_and_desired_attributes() {
@@ -596,7 +767,7 @@ mod tests {
             (
                 "elasticloadbalancingv2.Listener",
                 vec!["load_balancer_arn", "port", "protocol"],
-                OwnershipPlan::ServiceIssued,
+                OwnershipPlan::None,
             ),
             (
                 "sns.Subscription",
@@ -606,12 +777,12 @@ mod tests {
             (
                 "cloudfront.OriginAccessControl",
                 vec!["origin_access_control_config"],
-                OwnershipPlan::ServiceIssued,
+                OwnershipPlan::None,
             ),
             (
                 "cloudfront.ResponseHeadersPolicy",
                 vec!["response_headers_policy_config"],
-                OwnershipPlan::ServiceIssued,
+                OwnershipPlan::None,
             ),
             ("iam.Role", vec!["role_name"], OwnershipPlan::PreRead),
             ("iam.Role", vec![], OwnershipPlan::ServiceIssued),
@@ -635,7 +806,7 @@ mod tests {
             (
                 "sso.PermissionSet",
                 vec!["instance_arn", "name"],
-                OwnershipPlan::ServiceIssued,
+                OwnershipPlan::None,
             ),
             ("budgets.Budget", vec![], OwnershipPlan::None),
             ("ec2.SecurityGroup", vec!["group_name"], OwnershipPlan::None),

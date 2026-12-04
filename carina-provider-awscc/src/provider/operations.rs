@@ -840,9 +840,20 @@ impl AwsccProvider {
             None => return Ok(ReadOutcome::not_found(id.clone())),
         };
 
+        self.read_resource_properties(id, identifier, config, &props)
+            .await
+    }
+
+    pub(super) async fn read_resource_properties(
+        &self,
+        id: &ResourceId,
+        identifier: &AppliedIdentifier,
+        config: &AwsccSchemaConfig,
+        props: &serde_json::Value,
+    ) -> Result<ReadOutcome, ReadFailure> {
         let mut attributes = map_aws_props_to_attributes(
             &self.diagnostics,
-            &props,
+            props,
             config.schema.as_schema().attributes(),
             &id.resource_type,
             config.schema.as_schema().defs(),
@@ -861,7 +872,7 @@ impl AwsccProvider {
         }
 
         // Handle special cases
-        self.read_special_attributes(&id.resource_type, &props, &mut attributes);
+        self.read_special_attributes(&id.resource_type, props, &mut attributes);
 
         // Synthesize attributes the Cloud Control read does not return
         // (e.g. cloudfront.Distribution.arn). Reads STS once, then caches.
@@ -981,17 +992,20 @@ impl AwsccProvider {
             Ok(desired_state) => desired_state,
             Err(error) => return Err(attempt.not_created(token.into_not_applied(error))),
         };
-        let token = token.with_read_absent(self.witness_before_create(config, resource).await);
         let pending = match self
-            .send_not_issued_create(
-                config.aws_type_name,
-                desired_state,
-                config.schema.as_schema().operation_config(),
-                token,
-            )
+            .send_not_issued_create(resource, config, desired_state, token)
             .await
         {
             Ok(CcCreateSend::Pending(pending)) => pending,
+            Ok(CcCreateSend::Record {
+                identifier,
+                observation,
+                error,
+            }) => {
+                return Err(attempt
+                    .issued(identifier.identifier().clone(), Sent::AllRequestAttributes)
+                    .identifier_reported(identifier, observation, error));
+            }
             Ok(CcCreateSend::Preserve { token, error }) => {
                 return Err(attempt.preserve(
                     token.into(),
@@ -1040,15 +1054,19 @@ impl AwsccProvider {
             Err(error) => return Err(attempt.not_created(token.into_not_applied(error))),
         };
         let pending = match self
-            .send_not_issued_create(
-                config.aws_type_name,
-                desired_state,
-                config.schema.as_schema().operation_config(),
-                token,
-            )
+            .send_not_issued_create(resource, config, desired_state, token)
             .await
         {
             Ok(CcCreateSend::Pending(pending)) => pending,
+            Ok(CcCreateSend::Record {
+                identifier,
+                observation,
+                error,
+            }) => {
+                return Err(attempt
+                    .issued(identifier.identifier().clone())
+                    .identifier_reported(identifier, observation, error));
+            }
             Ok(CcCreateSend::Preserve { token, error }) => {
                 return Err(attempt.preserve(
                     token.into(),
@@ -1155,15 +1173,23 @@ impl AwsccProvider {
                     }
                 };
                 let pending = match self
-                    .send_not_issued_create(
-                        config.aws_type_name,
-                        desired_state,
-                        config.schema.as_schema().operation_config(),
-                        token,
-                    )
+                    .send_not_issued_create(resource, config, desired_state, token)
                     .await
                 {
                     Ok(CcCreateSend::Pending(pending)) => pending,
+                    Ok(CcCreateSend::Record {
+                        identifier,
+                        observation,
+                        error,
+                    }) => {
+                        let issued = match poll {
+                            CcOperationPoll::Unissued(attempt) => {
+                                attempt.issued(identifier.identifier().clone())
+                            }
+                            CcOperationPoll::Issued(issued) => issued,
+                        };
+                        return Err(issued.identifier_reported(identifier, observation, error));
+                    }
                     Ok(CcCreateSend::Preserve { token, error }) => {
                         return Err(Self::preserve_polled(
                             poll,
@@ -1233,15 +1259,9 @@ impl AwsccProvider {
             CcOperationPoll::Unissued(attempt) => Err(attempt.not_created(failure)),
             CcOperationPoll::Issued(issued) => {
                 let identifier = issued.identifier().clone();
-                let (error, witness) = failure.into_parts();
+                let (error, sent) = failure.into_parts();
                 match self
-                    .decide_issued_send_failure(
-                        resource,
-                        config,
-                        identifier,
-                        witness.as_ref(),
-                        error,
-                    )
+                    .decide_issued_send_failure(resource, config, identifier, &sent, error)
                     .await
                 {
                     (CreateOwnershipDecision::NoResource(error), _) => {
@@ -1372,7 +1392,7 @@ impl AwsccProvider {
                 resource,
                 config,
                 identifier,
-                token.read_absent(),
+                token.send_evidence(),
                 token_error,
             )
             .await
@@ -1899,7 +1919,7 @@ impl AwsccProvider {
                 resource,
                 config,
                 identifier,
-                token.read_absent(),
+                token.send_evidence(),
                 token_error,
             )
             .await
@@ -2716,11 +2736,14 @@ pub(super) fn cloudcontrol_create_failure(
     error_code: Option<&HandlerErrorCode>,
     status_message: &str,
     already_applied: bool,
-    unowned_identifier: Option<&AppliedIdentifier>,
+    conflict: Option<CreateOwnershipConflict>,
 ) -> ProviderError {
     // Retrying an unowned create would replace this remediation with the next
     // operation's AlreadyExists verdict, so handler retry hints cannot apply.
-    let retryability = if already_applied || unowned_identifier.is_some() {
+    let retryability = if already_applied
+        || conflict.is_some()
+        || error_code.is_some_and(|code| code.as_str() == "AlreadyExists")
+    {
         Retryability::Unclassified
     } else {
         cloudcontrol_failure_retryability(OperationKind::Create, error_code, status_message)
@@ -2729,12 +2752,12 @@ pub(super) fn cloudcontrol_create_failure(
         "Cloud Control create ended with {}: {status_message}",
         status.as_str()
     );
-    let mut error = match unowned_identifier {
-        Some(identifier) => ProviderError::api_error_caused_by(
+    let mut error = match conflict {
+        Some(conflict) => ProviderError::api_error_caused_by(
             "Cloud Control create failed",
             CloudControlOperationFailure::CreateNotOwned {
                 status_message: message,
-                conflict: CreateOwnershipConflict::new(identifier.as_str()),
+                conflict,
             },
         ),
         None => ProviderError::api_error(message),

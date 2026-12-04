@@ -138,7 +138,7 @@ impl IdentifierSource {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ReadResult {
     Found,
     NotFound,
@@ -207,7 +207,7 @@ impl Checks {
         );
         self.equal(
             service.calls("GetResource"),
-            reads + 1,
+            reads + creates,
             case,
             "GetResource calls",
         );
@@ -413,6 +413,7 @@ async fn already_exists_first_attempt_with_identifier(seam: Seam) {
                 checks.calls(&service, 1, 0, &case);
                 checks.no_resource(&result, &case);
                 checks.failure_details(&result, Some("AlreadyExists"), message, &case);
+                assert_already_exists(terminal_error(&result), ROLE_NAME);
             }
         }
     }
@@ -507,8 +508,8 @@ async fn refused_without_identifier(seam: Seam) {
         .await;
         let token = start_create(&provider, &resource).await;
         let result = seam.step(&provider, &resource, token).await;
-        checks.calls(&service, 1, 0, &case);
-        checks.no_resource(&result, &case);
+        checks.calls(&service, 1, 1, &case);
+        checks.observation(&result, ReadResult::Found, &case);
     }
     checks.finish();
 }
@@ -582,8 +583,8 @@ async fn uncertain_without_identifier_non_retryable(seam: Seam) {
         .await;
         let token = start_create(&provider, &resource).await;
         let result = seam.step(&provider, &resource, token).await;
-        checks.calls(&service, 1, 0, &case);
-        checks.no_resource(&result, &case);
+        checks.calls(&service, 1, 1, &case);
+        checks.observation(&result, ReadResult::Found, &case);
     }
     checks.finish();
 }
@@ -613,7 +614,7 @@ async fn uncertain_without_identifier_retries_with_budget(seam: Seam) {
                     Some(RETRYABLE_MESSAGE),
                 )],
             ),
-            ("GetResource", vec![ReadResult::Found.reply()]),
+            ("GetResource", vec![not_found()]),
         ])
         .await;
         let token = start_create(&provider, &resource).await;
@@ -672,7 +673,7 @@ async fn uncertain_without_identifier_exhausted(seam: Seam) {
                     Some(RETRYABLE_MESSAGE),
                 )],
             ),
-            ("GetResource", vec![ReadResult::Found.reply()]),
+            ("GetResource", vec![not_found()]),
         ])
         .await;
         let mut token = start_create(&provider, &resource).await;
@@ -690,7 +691,7 @@ async fn uncertain_without_identifier_exhausted(seam: Seam) {
         }
         checks.equal(token.attempt(), RETRIES, &case, "exhausted attempt");
         let result = seam.step(&provider, &resource, token).await;
-        checks.calls(&service, RETRIES as usize + 1, 0, &case);
+        checks.calls(&service, RETRIES as usize + 1, 1, &case);
         checks.equal(
             service.calls("GetResourceRequestStatus"),
             RETRIES as usize + 1,
@@ -727,8 +728,8 @@ async fn cancel_complete_without_identifier(seam: Seam) {
         .await;
         let token = start_create(&provider, &resource).await;
         let result = seam.step(&provider, &resource, token).await;
-        checks.calls(&service, 1, 0, &case);
-        checks.no_resource(&result, &case);
+        checks.calls(&service, 1, 1, &case);
+        checks.observation(&result, ReadResult::Found, &case);
     }
     checks.finish();
 }
@@ -773,7 +774,13 @@ async fn already_exists_after_resend_with_identifier(seam: Seam) {
                         "GetResourceRequestStatus",
                         retry_then_already_exists_statuses(resends, source.event_identifier()),
                     ),
-                    ("GetResource", vec![read.reply()]),
+                    (
+                        "GetResource",
+                        (0..resends)
+                            .map(|_| not_found())
+                            .chain([read.reply()])
+                            .collect(),
+                    ),
                 ])
                 .await;
                 let mut token = start_create(&provider, &resource).await;
@@ -824,7 +831,7 @@ async fn already_exists_after_resend_discards_original_w2(seam: Seam) {
     .await;
     let token = start_create(&provider, &resource).await;
     assert_eq!(
-        serde_json::to_value(&token).unwrap()["read_absent"],
+        serde_json::to_value(&token).unwrap()["read_absent"]["identifier"],
         ROLE_NAME
     );
     let mut checks = Checks::default();
@@ -840,7 +847,7 @@ async fn already_exists_after_resend_discards_original_w2(seam: Seam) {
     )
     .await;
     assert_eq!(
-        serde_json::to_value(&resent).unwrap()["read_absent"],
+        serde_json::to_value(&resent).unwrap()["read_absent"]["identifier"],
         ROLE_NAME
     );
     let result = seam.step(&provider, &resource, resent).await;
@@ -854,6 +861,7 @@ async fn already_exists_after_resend_discards_original_w2(seam: Seam) {
             "GetResource",
             "CreateResource",
             "GetResourceRequestStatus",
+            "GetResource",
             "CreateResource",
             "GetResourceRequestStatus"
         ]
@@ -875,7 +883,7 @@ async fn already_exists_after_resend_without_identifier(seam: Seam) {
                 "GetResourceRequestStatus",
                 retry_then_already_exists_statuses(resends, None),
             ),
-            ("GetResource", vec![ReadResult::Found.reply()]),
+            ("GetResource", vec![not_found()]),
         ])
         .await;
         let mut token = start_create(&provider, &resource).await;
@@ -935,8 +943,8 @@ both_seams!(
     refused_with_identifier_and_not_found
 );
 both_seams!(
-    poll_refused_without_identifier_is_no_resource,
-    resume_refused_without_identifier_is_no_resource,
+    poll_refused_without_identifier_recovers_found_w2,
+    resume_refused_without_identifier_recovers_found_w2,
     refused_without_identifier
 );
 both_seams!(
@@ -945,8 +953,8 @@ both_seams!(
     uncertain_with_identifier
 );
 both_seams!(
-    poll_uncertain_without_identifier_non_retryable_is_no_resource,
-    resume_uncertain_without_identifier_non_retryable_is_no_resource,
+    poll_uncertain_without_identifier_non_retryable_recovers_found_w2,
+    resume_uncertain_without_identifier_non_retryable_recovers_found_w2,
     uncertain_without_identifier_non_retryable
 );
 both_seams!(
@@ -960,8 +968,8 @@ both_seams!(
     uncertain_without_identifier_exhausted
 );
 both_seams!(
-    poll_cancel_complete_without_identifier_is_no_resource,
-    resume_cancel_complete_without_identifier_is_no_resource,
+    poll_cancel_complete_without_identifier_recovers_found_w2,
+    resume_cancel_complete_without_identifier_recovers_found_w2,
     cancel_complete_without_identifier
 );
 both_seams!(
@@ -1110,18 +1118,38 @@ fn assert_no_resource_source(result: &StepResult, source: IdentifierSource) {
 }
 
 fn assert_conflict(error: &ProviderError, identifier: &str) {
+    assert_ownership_remediation(
+        error,
+        &format!(
+            "a resource with identifier `{identifier}` exists, but this create has no evidence of having created it, so it was not recorded in state\n  remediation: remove the conflicting resource, or import it"
+        ),
+    );
+}
+
+fn assert_unknown_existence(error: &ProviderError, identifier: &str) {
+    assert_ownership_remediation(
+        error,
+        &format!(
+            "the failed create reported identifier `{identifier}`, but its existence could not be checked and this create has no evidence of having created it, so it was not recorded in state\n  remediation: if it exists, remove the conflicting resource, or import it"
+        ),
+    );
+}
+
+fn assert_already_exists(error: &ProviderError, identifier: &str) {
+    assert_ownership_remediation(
+        error,
+        &format!(
+            "a resource with identifier `{identifier}` already exists and was not created by this request, so it was not recorded in state\n  remediation: remove the conflicting resource, or import it"
+        ),
+    );
+}
+
+fn assert_ownership_remediation(error: &ProviderError, expected: &str) {
     let error = error.clone().into_host_for_test();
     let text = error.to_string();
-    assert!(text.contains(identifier), "{text}");
-    for phrase in [
-        "exists",
-        "no evidence",
-        "not recorded in state",
-        "remove",
-        "import",
-    ] {
-        assert!(text.contains(phrase), "missing {phrase}: {text}");
-    }
+    assert!(text.contains(expected), "{text}");
+    assert!(!error.is_transient(), "{text}");
+    assert_eq!(error.retryability(), Retryability::Unclassified);
     assert_eq!(
         error
             .detail()
@@ -1131,6 +1159,19 @@ fn assert_conflict(error: &ProviderError, identifier: &str) {
             .as_deref(),
         Some("cloudcontrol.CreateResource")
     );
+}
+
+fn assert_unowned_read_failure(error: &ProviderError, identifier: &str, read: ReadResult) {
+    match read {
+        ReadResult::Found => assert_conflict(error, identifier),
+        ReadResult::Error => assert_unknown_existence(error, identifier),
+        ReadResult::NotFound => {
+            let error = error.clone().into_host_for_test();
+            assert!(!error.to_string().contains("remediation:"), "{error}");
+            assert!(!error.is_transient(), "{error}");
+            assert_eq!(error.retryability(), Retryability::Unclassified);
+        }
+    }
 }
 
 async fn ownership_decision_table(seam: Seam) {
@@ -1148,7 +1189,10 @@ async fn ownership_decision_table(seam: Seam) {
                     .into_iter()
                     .chain(REFUSED_CODES.map(|code| ("FAILED", Some(code), 'B')))
                     .chain(UNCERTAIN_CODES.map(|code| ("FAILED", code, 'C')))
-                    .chain([("CANCEL_COMPLETE", Some("AlreadyExists"), 'C')]);
+                    .chain([
+                        ("CANCEL_COMPLETE", Some("AlreadyExists"), 'A'),
+                        ("CANCEL_COMPLETE", Some("Throttling"), 'C'),
+                    ]);
                 for (status, code, class) in cases {
                     for read in [ReadResult::Found, ReadResult::NotFound, ReadResult::Error] {
                         let mut reads = vec![];
@@ -1204,8 +1248,19 @@ async fn ownership_decision_table(seam: Seam) {
                             code.map(str::to_string),
                             "{fixture:?}/{source:?}/{status}/{code:?}/{read:?}"
                         );
-                        if class != 'A' && !evidence && matches!(read, ReadResult::Found) {
-                            assert_conflict(error, identifier);
+                        assert!(
+                            error
+                                .clone()
+                                .into_host_for_test()
+                                .to_string()
+                                .contains(&format!(
+                                    "Cloud Control create ended with {status}: {TERMINAL_MESSAGE}"
+                                ))
+                        );
+                        if class == 'A' {
+                            assert_already_exists(error, identifier);
+                        } else if !evidence {
+                            assert_unowned_read_failure(error, identifier, read);
                         }
                         assert_eq!(service.calls("CreateResource"), 1);
                         assert_eq!(
@@ -1301,7 +1356,7 @@ async fn w2_survives_restart_and_legacy_tokens_have_no_witness() {
     let token = start_create(&provider, &resource).await;
     assert_eq!(service.actions(), ["GetResource", "CreateResource"]);
     let saved = serde_json::to_value(token).unwrap();
-    assert_eq!(saved["read_absent"], ROLE_NAME);
+    assert_eq!(saved["read_absent"]["identifier"], ROLE_NAME);
     for legacy in [false, true] {
         let mut json = saved.clone();
         if legacy {
@@ -1455,21 +1510,62 @@ both_seams!(
     expired_token_ownership_table
 );
 
-async fn resend_keeps_original_witness_and_does_not_re_read(seam: Seam) {
+async fn fresh_token_gets_its_own_pre_read_and_never_inherits_w2(seam: Seam) {
     let resource = role_resource().await;
-    for pre in [ReadResult::Found, ReadResult::NotFound, ReadResult::Error] {
+    for (first, second, code, stop_before_send, records) in [
+        (
+            ReadResult::NotFound,
+            ReadResult::NotFound,
+            "NotStabilized",
+            false,
+            true,
+        ),
+        (
+            ReadResult::NotFound,
+            ReadResult::Found,
+            "NotStabilized",
+            true,
+            true,
+        ),
+        (
+            ReadResult::Found,
+            ReadResult::Found,
+            "AlreadyExists",
+            false,
+            false,
+        ),
+        (
+            ReadResult::NotFound,
+            ReadResult::Error,
+            "NotStabilized",
+            false,
+            false,
+        ),
+        (
+            ReadResult::Found,
+            ReadResult::NotFound,
+            "NotStabilized",
+            false,
+            true,
+        ),
+        (
+            ReadResult::Error,
+            ReadResult::Found,
+            "AlreadyExists",
+            false,
+            false,
+        ),
+    ] {
         let (provider, service) = provider_with_script([
             (
                 "CreateResource",
                 vec![
-                    mutation_reply_without_identifier("retry"),
-                    mutation_reply("resent", ROLE_NAME),
+                    mutation_reply_without_identifier("first"),
+                    mutation_reply_without_identifier("second"),
                 ],
             ),
             (
                 "GetResourceRequestStatus",
-                // Use an uncertain failure to exercise W2 after a resend.
-                // AlreadyExists discards ownership evidence on every attempt.
                 vec![
                     status_reply_with_error_code(
                         "FAILED",
@@ -1479,58 +1575,347 @@ async fn resend_keeps_original_witness_and_does_not_re_read(seam: Seam) {
                     ),
                     status_reply_with_error_code(
                         "FAILED",
-                        None,
-                        Some("NotStabilized"),
+                        Some(ROLE_NAME),
+                        Some(code),
                         Some(TERMINAL_MESSAGE),
                     ),
                 ],
             ),
-            ("GetResource", vec![pre.reply(), ReadResult::Found.reply()]),
+            (
+                "GetResource",
+                vec![first.reply(), second.reply(), ReadResult::Found.reply()],
+            ),
         ])
         .await;
         let token = start_create(&provider, &resource).await;
+        let first_json = serde_json::to_value(&token).unwrap();
         let (scheduled, _) =
             expect_create_pending(seam.step(&provider, &resource, token).await.unwrap());
-        let scheduled: CcCreateToken =
-            serde_json::from_value(serde_json::to_value(scheduled).unwrap()).unwrap();
-        let witness = matches!(pre, ReadResult::NotFound).then_some(ROLE_NAME);
+        assert_eq!(service.calls("CreateResource"), 1);
+        assert_eq!(service.calls("GetResource"), 1);
+        let saved = serde_json::to_value(&scheduled).unwrap();
+        assert!(saved.get("read_absent").is_none());
         assert_eq!(
-            serde_json::to_value(&scheduled).unwrap()["read_absent"],
-            json!(witness)
+            saved.get("prior_send").is_some(),
+            first == ReadResult::NotFound
         );
-        let (resent, _) =
-            expect_create_pending(seam.step(&provider, &resource, scheduled).await.unwrap());
-        assert_eq!(
-            serde_json::to_value(&resent).unwrap()["read_absent"],
-            json!(witness)
-        );
-        let result = seam.step(&provider, &resource, resent).await;
-        assert_verdict(
-            &result,
-            matches!(pre, ReadResult::NotFound),
-            ReadResult::Found,
-            ROLE_NAME,
-        );
-        if !matches!(pre, ReadResult::NotFound) {
-            assert_conflict(terminal_error(&result), ROLE_NAME);
+        assert_ne!(saved["client_token"], first_json["sent_client_token"]);
+        // Persisting a never-sent retry cannot persist usable W2. On a later
+        // apply, only the fresh pre-read immediately below can mint its W2.
+        let scheduled: CcCreateToken = serde_json::from_value(saved).unwrap();
+        let result = seam.step(&provider, &resource, scheduled).await;
+        if stop_before_send {
+            assert_verdict(&result, true, ReadResult::Found, ROLE_NAME);
+            let error = terminal_error(&result).clone().into_host_for_test();
+            let text = error.to_string();
+            for phrase in [
+                "earlier attempt of this create failed",
+                "resource now exists",
+                "absent before that attempt",
+                RETRYABLE_MESSAGE,
+            ] {
+                assert!(text.contains(phrase), "{text}");
+            }
+            assert!(!error.is_transient());
+            assert_eq!(service.calls("CreateResource"), 1);
+            assert_eq!(service.calls("GetResource"), 2);
+            assert_eq!(service.calls("GetResourceRequestStatus"), 1);
+            assert_eq!(
+                service.actions(),
+                [
+                    "GetResource",
+                    "CreateResource",
+                    "GetResourceRequestStatus",
+                    "GetResource"
+                ]
+            );
+            continue;
         }
+        let (accepted, _) = expect_create_pending(result.unwrap());
+        assert_eq!(service.calls("CreateResource"), 2);
+        assert_eq!(service.calls("GetResource"), 2);
+        let client_tokens = request_client_tokens(&service, "CreateResource");
+        assert_ne!(client_tokens[0], client_tokens[1]);
+        let sent = serde_json::to_value(&accepted).unwrap();
+        if second == ReadResult::NotFound {
+            assert_eq!(sent["read_absent"]["identifier"], ROLE_NAME);
+            assert_eq!(sent["read_absent"]["client_token"], client_tokens[1]);
+            assert_eq!(sent["sent_client_token"], client_tokens[1]);
+        } else {
+            assert!(sent.get("read_absent").is_none());
+        }
+        assert!(sent.get("prior_send").is_none());
+        let result = seam.step(&provider, &resource, accepted).await;
+        assert_verdict(&result, records, ReadResult::Found, ROLE_NAME);
+        let error = terminal_error(&result).clone().into_host_for_test();
+        assert!(error.to_string().contains(TERMINAL_MESSAGE));
+        assert_eq!(error.detail().code().unwrap().to_string(), code);
+        if !records && code != "AlreadyExists" {
+            assert_conflict(terminal_error(&result), ROLE_NAME);
+            assert!(!error.is_transient());
+        }
+        assert_eq!(service.calls("CreateResource"), 2);
         assert_eq!(
-            service.actions(),
+            service.calls("GetResource"),
+            if code == "AlreadyExists" { 2 } else { 3 }
+        );
+        assert_eq!(service.calls("GetResourceRequestStatus"), 2);
+        assert_eq!(
+            &service.actions()[..5],
             [
                 "GetResource",
                 "CreateResource",
                 "GetResourceRequestStatus",
-                "CreateResource",
-                "GetResourceRequestStatus",
-                "GetResource"
+                "GetResource",
+                "CreateResource"
             ]
         );
     }
 }
 both_seams!(
-    poll_resend_preserves_w2,
-    resume_resend_preserves_w2,
-    resend_keeps_original_witness_and_does_not_re_read
+    poll_fresh_token_gets_its_own_w2,
+    resume_fresh_token_gets_its_own_w2,
+    fresh_token_gets_its_own_pre_read_and_never_inherits_w2
+);
+
+async fn retry_pre_read_errors_discard_prior_w2_for_the_new_send(seam: Seam) {
+    let resource = role_resource().await;
+    for pre in [
+        throttled(),
+        Reply::Json(json!({})),
+        Reply::Json(json!({"ResourceDescription": {"Properties": "invalid-json"}})),
+        Reply::Json(json!({"ResourceDescription": {"Properties": "[]"}})),
+    ] {
+        let (provider, service) = provider_with_script([
+            (
+                "CreateResource",
+                vec![
+                    mutation_reply_without_identifier("first"),
+                    mutation_reply_without_identifier("second"),
+                ],
+            ),
+            (
+                "GetResource",
+                vec![not_found(), pre, ReadResult::Found.reply()],
+            ),
+            (
+                "GetResourceRequestStatus",
+                vec![
+                    status_reply_with_error_code(
+                        "FAILED",
+                        None,
+                        Some("Throttling"),
+                        Some(RETRYABLE_MESSAGE),
+                    ),
+                    status_reply_with_error_code(
+                        "FAILED",
+                        Some(ROLE_NAME),
+                        Some("NotStabilized"),
+                        Some(TERMINAL_MESSAGE),
+                    ),
+                ],
+            ),
+        ])
+        .await;
+        let token = start_create(&provider, &resource).await;
+        let (scheduled, _) =
+            expect_create_pending(seam.step(&provider, &resource, token).await.unwrap());
+        let scheduled = serde_json::from_value(serde_json::to_value(scheduled).unwrap()).unwrap();
+        let (accepted, _) =
+            expect_create_pending(seam.step(&provider, &resource, scheduled).await.unwrap());
+        assert!(
+            serde_json::to_value(&accepted)
+                .unwrap()
+                .get("read_absent")
+                .is_none()
+        );
+        let result = seam.step(&provider, &resource, accepted).await;
+        assert_verdict(&result, false, ReadResult::Found, ROLE_NAME);
+        assert_conflict(terminal_error(&result), ROLE_NAME);
+        assert!(
+            terminal_error(&result)
+                .clone()
+                .into_host_for_test()
+                .to_string()
+                .contains(TERMINAL_MESSAGE)
+        );
+        assert_eq!(service.calls("CreateResource"), 2);
+        assert_eq!(
+            service.calls("GetResource"),
+            3,
+            "each pre-read is exactly one SDK send"
+        );
+        assert_eq!(service.calls("GetResourceRequestStatus"), 2);
+    }
+}
+both_seams!(
+    poll_retry_pre_read_error_drops_prior_w2,
+    resume_retry_pre_read_error_drops_prior_w2,
+    retry_pre_read_errors_discard_prior_w2_for_the_new_send
+);
+
+async fn serialized_cross_token_witness_is_not_ownership_evidence(seam: Seam) {
+    let resource = role_resource().await;
+    let (provider, service) = provider_with_script([
+        (
+            "CreateResource",
+            vec![mutation_reply_without_identifier("cross-token")],
+        ),
+        ("GetResource", vec![not_found(), ReadResult::Found.reply()]),
+        (
+            "GetResourceRequestStatus",
+            vec![status_reply_with_error_code(
+                "FAILED",
+                Some(ROLE_NAME),
+                Some("NotStabilized"),
+                Some(TERMINAL_MESSAGE),
+            )],
+        ),
+    ])
+    .await;
+    let token = start_create(&provider, &resource).await;
+    let mut json = serde_json::to_value(token).unwrap();
+    // Fields and constructors are private, so Rust callers cannot attach one
+    // token's witness to another. Deliberately forge that pairing at the only
+    // remaining boundary: token deserialization. The token check rejects it.
+    json["sent_client_token"] = json!("another-client-token");
+    let token = serde_json::from_value(json).unwrap();
+    let result = seam.step(&provider, &resource, token).await;
+    assert_verdict(&result, false, ReadResult::Found, ROLE_NAME);
+    assert_conflict(terminal_error(&result), ROLE_NAME);
+    assert!(
+        terminal_error(&result)
+            .clone()
+            .into_host_for_test()
+            .to_string()
+            .contains(TERMINAL_MESSAGE)
+    );
+    assert_eq!(service.calls("CreateResource"), 1);
+    assert_eq!(service.calls("GetResource"), 2);
+    assert_eq!(service.calls("GetResourceRequestStatus"), 1);
+}
+both_seams!(
+    poll_rejects_cross_token_witness,
+    resume_rejects_cross_token_witness,
+    serialized_cross_token_witness_is_not_ownership_evidence
+);
+
+async fn terminal_without_identifier_recovers_only_found_w2_resources(seam: Seam) {
+    let resource = role_resource().await;
+    for (status, code) in [
+        ("FAILED", "NotStabilized"),
+        ("CANCEL_COMPLETE", "NotStabilized"),
+        ("FAILED", "AlreadyExists"),
+        ("CANCEL_COMPLETE", "AlreadyExists"),
+    ] {
+        for witnessed in [false, true] {
+            for read in [ReadResult::Found, ReadResult::NotFound, ReadResult::Error] {
+                for (attempt, message) in [(0, TERMINAL_MESSAGE), (12, RETRYABLE_MESSAGE)] {
+                    let (provider, service) = provider_with_script([
+                        (
+                            "CreateResource",
+                            vec![mutation_reply_without_identifier("missing-id")],
+                        ),
+                        (
+                            "GetResource",
+                            vec![
+                                if witnessed {
+                                    not_found()
+                                } else {
+                                    ReadResult::Found.reply()
+                                },
+                                read.reply(),
+                            ],
+                        ),
+                        (
+                            "GetResourceRequestStatus",
+                            vec![status_reply_with_error_code(
+                                status,
+                                None,
+                                Some(code),
+                                Some(message),
+                            )],
+                        ),
+                    ])
+                    .await;
+                    let token = start_create(&provider, &resource).await;
+                    let mut json = serde_json::to_value(token).unwrap();
+                    json["attempt"] = json!(attempt);
+                    let result = seam
+                        .step(&provider, &resource, serde_json::from_value(json).unwrap())
+                        .await;
+                    let recover = witnessed && code != "AlreadyExists";
+                    assert_verdict(
+                        &result,
+                        recover && read == ReadResult::Found,
+                        read,
+                        ROLE_NAME,
+                    );
+                    let error = terminal_error(&result).clone().into_host_for_test();
+                    assert!(error.to_string().contains(message));
+                    assert_eq!(error.detail().code().unwrap().to_string(), code);
+                    if code == "AlreadyExists" && witnessed {
+                        assert_already_exists(terminal_error(&result), ROLE_NAME);
+                    }
+                    assert_eq!(service.calls("CreateResource"), 1);
+                    assert_eq!(service.calls("GetResource"), 1 + usize::from(recover));
+                    assert_eq!(service.calls("GetResourceRequestStatus"), 1);
+                }
+            }
+        }
+    }
+}
+both_seams!(
+    poll_missing_identifier_uses_only_its_own_w2,
+    resume_missing_identifier_uses_only_its_own_w2,
+    terminal_without_identifier_recovers_only_found_w2_resources
+);
+
+async fn missing_identifier_recovery_read_is_one_send_on_errors(seam: Seam) {
+    let resource = role_resource().await;
+    for read in [
+        throttled(),
+        Reply::Json(json!({})),
+        Reply::Json(json!({
+            "ResourceDescription": {"Properties": "invalid-json"},
+        })),
+    ] {
+        let (provider, service) = provider_with_script([
+            (
+                "CreateResource",
+                vec![mutation_reply_without_identifier("failed-without-id")],
+            ),
+            ("GetResource", vec![not_found(), read]),
+            (
+                "GetResourceRequestStatus",
+                vec![status_reply_with_error_code(
+                    "FAILED",
+                    None,
+                    Some("NotStabilized"),
+                    Some(TERMINAL_MESSAGE),
+                )],
+            ),
+        ])
+        .await;
+        let token = start_create(&provider, &resource).await;
+        let result = seam.step(&provider, &resource, token).await;
+        assert_verdict(&result, false, ReadResult::Error, ROLE_NAME);
+        assert!(
+            terminal_error(&result)
+                .clone()
+                .into_host_for_test()
+                .to_string()
+                .contains(TERMINAL_MESSAGE)
+        );
+        assert_eq!(service.calls("CreateResource"), 1);
+        assert_eq!(service.calls("GetResource"), 2);
+        assert_eq!(service.calls("GetResourceRequestStatus"), 1);
+    }
+}
+both_seams!(
+    poll_missing_identifier_recovery_read_is_one_send,
+    resume_missing_identifier_recovery_read_is_one_send,
+    missing_identifier_recovery_read_is_one_send_on_errors
 );
 
 #[tokio::test(start_paused = true)]
@@ -1541,14 +1926,22 @@ async fn issued_send_failure_requires_ownership_evidence() {
             for read in [ReadResult::Found, ReadResult::NotFound, ReadResult::Error] {
                 let (provider, service) = provider_with_script([
                     ("CreateResource", vec![invalid_request()]),
-                    ("GetResource", vec![fixture.read(read)]),
+                    ("GetResource", {
+                        let mut reads = vec![];
+                        if fixture.pre_read() {
+                            reads.push(fixture.read(if witnessed {
+                                ReadResult::NotFound
+                            } else {
+                                ReadResult::Found
+                            }));
+                        }
+                        reads.push(fixture.read(read));
+                        reads
+                    }),
                 ])
                 .await;
-                let mut json =
+                let json =
                     json!({"phase":"not_issued", "attempt":1, "client_token":TEST_CLIENT_TOKEN});
-                if witnessed {
-                    json["read_absent"] = json!(fixture.identifier());
-                }
                 let result = provider
                     .poll_create_step(
                         resource.as_resource(),
@@ -1565,14 +1958,22 @@ async fn issued_send_failure_requires_ownership_evidence() {
                     .await;
                 assert_verdict(
                     &result,
-                    fixture.w1() || witnessed,
+                    fixture.w1() || (fixture.pre_read() && witnessed),
                     read,
                     fixture.identifier(),
                 );
-                if !fixture.w1() && !witnessed && matches!(read, ReadResult::Found) {
-                    assert_conflict(terminal_error(&result), fixture.identifier());
+                if !fixture.w1() && !(fixture.pre_read() && witnessed) {
+                    assert_unowned_read_failure(
+                        terminal_error(&result),
+                        fixture.identifier(),
+                        read,
+                    );
                 }
-                assert_eq!(service.actions(), ["CreateResource", "GetResource"]);
+                assert_eq!(service.calls("CreateResource"), 1);
+                assert_eq!(
+                    service.calls("GetResource"),
+                    usize::from(fixture.pre_read()) + 1
+                );
             }
         }
     }
@@ -1620,6 +2021,7 @@ async fn pre_send_retry_does_not_turn_first_already_exists_into_uncertain(seam: 
             "CreateResource",
             "CreateResource",
             "CreateResource",
+            "GetResource",
             "CreateResource",
             "GetResourceRequestStatus"
         ]
@@ -1647,7 +2049,12 @@ async fn unconfirmed_create_retains_w2_across_restart(seam: Seam) {
         CcCreateToken::Operation(CcCreateOperation::Unconfirmed(_))
     ));
     assert_eq!(service.actions(), ["GetResource", "CreateResource"]);
-    let token = serde_json::from_value(serde_json::to_value(token).unwrap()).unwrap();
+    assert_eq!(service.calls("CreateResource"), 1);
+    assert_eq!(service.calls("GetResource"), 1);
+    let first_client_token = request_client_tokens(&service, "CreateResource")[0].clone();
+    let saved = serde_json::to_value(token).unwrap();
+    assert_eq!(saved["read_absent"]["client_token"], first_client_token);
+    let token = serde_json::from_value(saved).unwrap();
     let (provider, service) = provider_with_script([
         (
             "CreateResource",
@@ -1667,8 +2074,29 @@ async fn unconfirmed_create_retains_w2_across_restart(seam: Seam) {
     .await;
     let (accepted, _) =
         expect_create_pending(seam.step(&provider, &resource, token).await.unwrap());
+    let saved = serde_json::to_value(&accepted).unwrap();
+    assert_eq!(saved["read_absent"]["client_token"], first_client_token);
+    assert_eq!(saved["sent_client_token"], first_client_token);
+    assert_eq!(
+        request_client_tokens(&service, "CreateResource"),
+        [first_client_token]
+    );
+    assert_eq!(
+        service.calls("GetResource"),
+        0,
+        "same-token resend has no pre-read"
+    );
     let result = seam.step(&provider, &resource, accepted).await;
     assert_verdict(&result, true, ReadResult::Found, ROLE_NAME);
+    assert!(
+        terminal_error(&result)
+            .clone()
+            .into_host_for_test()
+            .to_string()
+            .contains(TERMINAL_MESSAGE)
+    );
+    assert_eq!(service.calls("CreateResource"), 1);
+    assert_eq!(service.calls("GetResource"), 1);
     assert_eq!(
         service.actions(),
         ["CreateResource", "GetResourceRequestStatus", "GetResource"]
@@ -1738,6 +2166,7 @@ async fn already_exists_after_resend_ownership_table(seam: Seam) {
                     let mut reads = vec![];
                     if fixture.pre_read() {
                         reads.push(fixture.read(pre));
+                        reads.push(fixture.read(ReadResult::NotFound));
                     }
                     reads.push(fixture.read(read));
                     let identifier = fixture.identifier();
@@ -1790,7 +2219,7 @@ async fn already_exists_after_resend_ownership_table(seam: Seam) {
                     assert_eq!(service.calls("CreateResource"), 2);
                     assert_eq!(
                         service.calls("GetResource"),
-                        usize::from(fixture.pre_read())
+                        2 * usize::from(fixture.pre_read())
                     );
                 }
             }

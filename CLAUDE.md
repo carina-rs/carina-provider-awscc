@@ -114,38 +114,57 @@ Review primaryIdentifier origins when generating or changing a resource. Follow
 read-only identifier components default to RequestDerived and supply no ownership
 evidence. Only explicit (CFN type, attribute) entries in
 service_issued_primary_identifiers in
-[codegen.rs](carina-provider-awscc/src/bin/codegen.rs) are ServiceIssued. Add an
-entry only with a cached CFN schema or AWS documentation basis for fresh service
-issuance and duplicate-create behavior; each basis comment ends with
-`not measured on AWS`. Identifier shape or a generated suffix alone is insufficient.
+[codegen.rs](carina-provider-awscc/src/bin/codegen.rs) are ServiceIssued. An entry
+is allowed only when the caller supplies nothing at create that is a natural key
+or a unique tuple, leaving nothing an idempotent or duplicate-detecting create
+could match to an existing resource. All other read-only identifiers remain
+RequestDerived without evidence. Each entry's comment states the caller inputs
+and why none is a key, ending with `not measured on AWS`. Identifier shape, a
+generated suffix, or documentation claiming duplicate rejection is insufficient.
 The codegen test rejects entries that no longer name a cached read-only primary
 identifier component. The allow-list replaces the identifier snapshot.
 
 A FAILED/CANCEL_COMPLETE identifier or an issued handle alone does not authorize
 state recording. The provider requires a service-issued identifier component
-(W1), an omitted Request component (W1), or a matching persisted not-found pre-read
-(W2). Every FAILED AlreadyExists leaves no resource and performs no failure read,
-including after a resend and with W1 or W2. A pre-read before the first send
-cannot establish who created a resource between sends. Old tokens carrying
-terminal_retry remain readable, but that field is ignored. Terminal failures
-without identifiers must not be preserved as in-flight requests. Keep the poll,
-resume, expired-token, and issued send-failure paths on the shared ownership decision.
+(W1), an omitted Request component (W1), or a matching not-found pre-read (W2).
+For eligible supplied Request identifiers, perform one best-effort pre-read
+immediately before sending each fresh client token, including resends after a
+terminal failure. W2 contains the identifier and that client token; only the
+same token may use it as ownership evidence. Never-sent tokens carry no usable
+W2. Unconfirmed resends keep the same client token and W2 without another pre-read.
+Read errors or malformed responses supply no witness and still allow sending.
+A found pre-read before the first send also allows sending.
 
-The allow-list retains 26 read-only components across 25 types, including both
-EC2 EIP components. Every read-only component of a composite identifier needs
-its own entry to be ServiceIssued. Reasons for notable excluded types remain
-beside the allow-list, each ending with `not measured on AWS`.
-ELBv2 `LoadBalancerArn` and `TargetGroupArn` are RequestDerived because their
-create APIs are idempotent for the same name and settings and return the existing
-resource. `SNS::Subscription.Arn` is RequestDerived because Subscribe returns the
-existing ARN for the same topic/protocol/endpoint. `EC2::SubnetRouteTableAssociation.Id`
-and `EC2::VPCPeeringConnection.Id` are RequestDerived because duplicate association
-or VPC-pair requests may return the existing identifier. A generated suffix does
-not prove creation by this request; these five types supply neither W1 nor W2;
-not measured on AWS. Keep `EC2::SecurityGroupIngress.Id` and
-`EC2::SecurityGroupEgress.Id` equally RequestDerived because the cached CFN
-description/format does not establish independence from the rule tuple;
-not measured on AWS. See CODEGEN.md for the documentation links.
+A retry may carry the previous terminal attempt's W2 only as PriorSendWitness.
+If its pre-read finds the same identifier, record that found observation without
+sending another CreateResource: the earlier attempt failed, but the resource now
+exists and was absent before that attempt. Without a matching prior witness,
+a found pre-read still allows the resend. PriorSendWitness cannot authorize
+recording after the new token's own failure.
+
+AlreadyExists is class A for both FAILED and CANCEL_COMPLETE: it leaves no
+resource and performs no failure read, including after a resend and with W1 or
+W2. Keep its identifier for an error that states it already exists and was not
+created by this request, with removal or import as remediation. Preserve the
+AlreadyExists code and status message. Without ownership evidence, a found
+failure read also names the identifier and offers removal or import; a read
+error states that existence could not be checked and offers removal or import
+if the resource exists. A not-found read may keep the plain failure text.
+Unrecorded failures with a known identifier and class A failures are never
+transient. When another terminal failure omits the identifier and no retry is
+scheduled, use that failed token's W2 identifier for one recovery read; record
+only if found.
+An absent or failed recovery read leaves no resource. Terminal failures without
+identifiers must not be preserved as in-flight requests. Keep the poll, resume,
+expired-token, and issued send-failure paths on the shared ownership decision.
+Tokens from main without witness fields remain readable without W2.
+
+The allow-list contains eight components across eight types. Every read-only
+component of a composite identifier needs its own entry to be ServiceIssued.
+Keep one reason comment for each excluded type beside the allow-list, ending
+with `not measured on AWS`. CODEGEN.md lists the eight retained entries and the
+17 removed types, with their structural reasons. Subnet is the first candidate
+to restore once measured; NatGateway is the second.
 
 ## Adding a Resource: Required Tests
 
