@@ -605,6 +605,7 @@ fn deferred_interpolated_role_names_validate_constraints_after_resolution() {
             .expect("interpolation fixture has no staged conversion");
         let authored = parsed.variables["interpolated"]
             .clone()
+            .into_value()
             .resolve_root_for_test()
             .into_expanded()
             .unwrap();
