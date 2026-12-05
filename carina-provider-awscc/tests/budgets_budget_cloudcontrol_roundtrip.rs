@@ -336,8 +336,16 @@ async fn issue_521_budget_default_tags_round_trip_without_a_diff() {
         name: "awscc".into(),
         attributes: ConfigurationAttributes::new(),
         default_tags: IndexMap::from([
-            ("team".to_string(), string("carina")),
-            ("env".to_string(), string("default")),
+            (
+                "team".to_string(),
+                carina_core::resource::PublicValue::admit(string("carina"))
+                    .expect("public fixture value"),
+            ),
+            (
+                "env".to_string(),
+                carina_core::resource::PublicValue::admit(string("default"))
+                    .expect("public fixture value"),
+            ),
         ])
         .into(),
         source: None,

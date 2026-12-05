@@ -363,7 +363,12 @@ async fn default_tags_merge_into_typed_maps_and_core_revalidates_new_entries() {
         let config = ProviderConfig {
             name: "awscc".into(),
             attributes: ConfigurationAttributes::new(),
-            default_tags: IndexMap::from([(key.clone(), string(&value))]).into(),
+            default_tags: IndexMap::from([(
+                key.clone(),
+                carina_core::resource::PublicValue::admit(string(&value))
+                    .expect("public fixture value"),
+            )])
+            .into(),
             source: None,
             version: None,
             revision: None,

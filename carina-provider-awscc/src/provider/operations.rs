@@ -5038,10 +5038,9 @@ mod tests {
         let provider = provider_with_partial_update_service(service.clone()).await;
         let mut from = partial_update_bucket_state().to_snapshot();
         let secret = Value::Deferred(DeferredValue::Secret(
-            Box::new(Value::Concrete(ConcreteValue::String(
-                "stored-write-only-secret".into(),
-            )))
-            .into(),
+            carina_core::resource::SecretPayload::from_observation(Value::Concrete(
+                ConcreteValue::String("stored-write-only-secret".into()),
+            )),
         ));
         let redacted = carina_core::value::redact_secrets_in_value(&secret)
             .expect("redact saved-state placeholder");

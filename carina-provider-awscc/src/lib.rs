@@ -690,21 +690,24 @@ mod tests {
     #[test]
     fn validate_config_accepts_assume_role_in_allowed_account() {
         let factory = AwsccProviderFactory;
-        let mut attrs: ConfigurationAttributes<Value> = ConfigurationAttributes::new();
+        let mut attrs: ConfigurationAttributes<carina_core::resource::PublicValue> =
+            ConfigurationAttributes::new();
         attrs.insert(
             "allowed_account_ids".to_string(),
-            list_of(&["412038850359"]),
+            carina_core::resource::PublicValue::admit(list_of(&["412038850359"]))
+                .expect("public fixture value"),
         );
         attrs.insert(
             "assume_role".to_string(),
-            map_of(&[(
+            carina_core::resource::PublicValue::admit(map_of(&[(
                 "role_arn",
                 Value::Concrete(ConcreteValue::String(
                     "arn:aws:iam::412038850359:role/delegation"
                         .to_string()
                         .into(),
                 )),
-            )]),
+            )]))
+            .expect("public fixture value"),
         );
         carina_core::executor::provider_ready::validate_and_canonicalize_provider_config(
             &factory,
@@ -717,21 +720,24 @@ mod tests {
     #[test]
     fn validate_config_rejects_assume_role_outside_allowed_account() {
         let factory = AwsccProviderFactory;
-        let mut attrs: ConfigurationAttributes<Value> = ConfigurationAttributes::new();
+        let mut attrs: ConfigurationAttributes<carina_core::resource::PublicValue> =
+            ConfigurationAttributes::new();
         attrs.insert(
             "allowed_account_ids".to_string(),
-            list_of(&["111111111111"]),
+            carina_core::resource::PublicValue::admit(list_of(&["111111111111"]))
+                .expect("public fixture value"),
         );
         attrs.insert(
             "assume_role".to_string(),
-            map_of(&[(
+            carina_core::resource::PublicValue::admit(map_of(&[(
                 "role_arn",
                 Value::Concrete(ConcreteValue::String(
                     "arn:aws:iam::412038850359:role/delegation"
                         .to_string()
                         .into(),
                 )),
-            )]),
+            )]))
+            .expect("public fixture value"),
         );
         let err = carina_core::executor::provider_ready::validate_and_canonicalize_provider_config(
             &factory,
@@ -747,10 +753,12 @@ mod tests {
     #[test]
     fn validate_config_no_assume_role_is_noop() {
         let factory = AwsccProviderFactory;
-        let mut attrs: ConfigurationAttributes<Value> = ConfigurationAttributes::new();
+        let mut attrs: ConfigurationAttributes<carina_core::resource::PublicValue> =
+            ConfigurationAttributes::new();
         attrs.insert(
             "allowed_account_ids".to_string(),
-            list_of(&["412038850359"]),
+            carina_core::resource::PublicValue::admit(list_of(&["412038850359"]))
+                .expect("public fixture value"),
         );
         carina_core::executor::provider_ready::validate_and_canonicalize_provider_config(
             &factory,
