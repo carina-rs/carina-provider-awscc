@@ -1025,7 +1025,7 @@ dependencies = [
 [[package]]
 name = "carina-aws-types"
 version = "0.4.0"
-source = "git+https://github.com/carina-rs/carina-provider-aws?rev=481f2ddcf5f9b7f677b4b64c33cd86c059535c09#481f2ddcf5f9b7f677b4b64c33cd86c059535c09"
+source = "git+https://github.com/carina-rs/carina-provider-aws?rev=8257daeacb01037ff6d7917f1a40eb06c26a0717#8257daeacb01037ff6d7917f1a40eb06c26a0717"
 dependencies = [
  "aws-config",
  "aws-credential-types",
@@ -1051,8 +1051,8 @@ dependencies = [
 
 [[package]]
 name = "carina-core"
-version = "0.15.0"
-source = "git+https://github.com/carina-rs/carina?rev=00dd85fabfea5608867e81d1169d9b8017461a19#00dd85fabfea5608867e81d1169d9b8017461a19"
+version = "0.17.0"
+source = "git+https://github.com/carina-rs/carina?rev=94d8d54d0b8c1e768015ae0beffeae5f4852eda9#94d8d54d0b8c1e768015ae0beffeae5f4852eda9"
 dependencies = [
  "argon2",
  "carina-provider-protocol",
@@ -1088,8 +1088,8 @@ dependencies = [
 
 [[package]]
 name = "carina-docgen"
-version = "0.11.0"
-source = "git+https://github.com/carina-rs/carina-provider-aws?rev=481f2ddcf5f9b7f677b4b64c33cd86c059535c09#481f2ddcf5f9b7f677b4b64c33cd86c059535c09"
+version = "0.12.0"
+source = "git+https://github.com/carina-rs/carina-provider-aws?rev=8257daeacb01037ff6d7917f1a40eb06c26a0717#8257daeacb01037ff6d7917f1a40eb06c26a0717"
 dependencies = [
  "anyhow",
  "carina-core",
@@ -1100,8 +1100,8 @@ dependencies = [
 
 [[package]]
 name = "carina-plugin-bindings-aws"
-version = "0.15.0"
-source = "git+https://github.com/carina-rs/carina?rev=00dd85fabfea5608867e81d1169d9b8017461a19#00dd85fabfea5608867e81d1169d9b8017461a19"
+version = "0.17.0"
+source = "git+https://github.com/carina-rs/carina?rev=94d8d54d0b8c1e768015ae0beffeae5f4852eda9#94d8d54d0b8c1e768015ae0beffeae5f4852eda9"
 dependencies = [
  "carina-plugin-bindings-aws-credentials",
  "carina-plugin-bindings-diagnostics",
@@ -1111,24 +1111,24 @@ dependencies = [
 
 [[package]]
 name = "carina-plugin-bindings-aws-credentials"
-version = "0.15.0"
-source = "git+https://github.com/carina-rs/carina?rev=00dd85fabfea5608867e81d1169d9b8017461a19#00dd85fabfea5608867e81d1169d9b8017461a19"
+version = "0.17.0"
+source = "git+https://github.com/carina-rs/carina?rev=94d8d54d0b8c1e768015ae0beffeae5f4852eda9#94d8d54d0b8c1e768015ae0beffeae5f4852eda9"
 dependencies = [
  "wit-bindgen 0.54.0",
 ]
 
 [[package]]
 name = "carina-plugin-bindings-diagnostics"
-version = "0.15.0"
-source = "git+https://github.com/carina-rs/carina?rev=00dd85fabfea5608867e81d1169d9b8017461a19#00dd85fabfea5608867e81d1169d9b8017461a19"
+version = "0.17.0"
+source = "git+https://github.com/carina-rs/carina?rev=94d8d54d0b8c1e768015ae0beffeae5f4852eda9#94d8d54d0b8c1e768015ae0beffeae5f4852eda9"
 dependencies = [
  "wit-bindgen 0.54.0",
 ]
 
 [[package]]
 name = "carina-plugin-bindings-http"
-version = "0.15.0"
-source = "git+https://github.com/carina-rs/carina?rev=00dd85fabfea5608867e81d1169d9b8017461a19#00dd85fabfea5608867e81d1169d9b8017461a19"
+version = "0.17.0"
+source = "git+https://github.com/carina-rs/carina?rev=94d8d54d0b8c1e768015ae0beffeae5f4852eda9#94d8d54d0b8c1e768015ae0beffeae5f4852eda9"
 dependencies = [
  "carina-plugin-bindings-diagnostics",
  "wasi 0.14.7+wasi-0.2.4",
@@ -1137,8 +1137,8 @@ dependencies = [
 
 [[package]]
 name = "carina-plugin-bindings-provider"
-version = "0.15.0"
-source = "git+https://github.com/carina-rs/carina?rev=00dd85fabfea5608867e81d1169d9b8017461a19#00dd85fabfea5608867e81d1169d9b8017461a19"
+version = "0.17.0"
+source = "git+https://github.com/carina-rs/carina?rev=94d8d54d0b8c1e768015ae0beffeae5f4852eda9#94d8d54d0b8c1e768015ae0beffeae5f4852eda9"
 dependencies = [
  "carina-plugin-bindings-diagnostics",
  "wit-bindgen 0.54.0",
@@ -1146,8 +1146,8 @@ dependencies = [
 
 [[package]]
 name = "carina-plugin-host"
-version = "0.15.0"
-source = "git+https://github.com/carina-rs/carina?rev=00dd85fabfea5608867e81d1169d9b8017461a19#00dd85fabfea5608867e81d1169d9b8017461a19"
+version = "0.17.0"
+source = "git+https://github.com/carina-rs/carina?rev=94d8d54d0b8c1e768015ae0beffeae5f4852eda9#94d8d54d0b8c1e768015ae0beffeae5f4852eda9"
 dependencies = [
  "carina-core",
  "carina-provider-protocol",
@@ -1175,8 +1175,8 @@ dependencies = [
 
 [[package]]
 name = "carina-plugin-sdk"
-version = "0.15.0"
-source = "git+https://github.com/carina-rs/carina?rev=00dd85fabfea5608867e81d1169d9b8017461a19#00dd85fabfea5608867e81d1169d9b8017461a19"
+version = "0.17.0"
+source = "git+https://github.com/carina-rs/carina?rev=94d8d54d0b8c1e768015ae0beffeae5f4852eda9#94d8d54d0b8c1e768015ae0beffeae5f4852eda9"
 dependencies = [
  "aws-credential-types",
  "aws-smithy-runtime-api",
@@ -1243,7 +1243,7 @@ dependencies = [
 [[package]]
 name = "carina-provider-protocol"
 version = "0.3.0"
-source = "git+https://github.com/carina-rs/carina?rev=00dd85fabfea5608867e81d1169d9b8017461a19#00dd85fabfea5608867e81d1169d9b8017461a19"
+source = "git+https://github.com/carina-rs/carina?rev=94d8d54d0b8c1e768015ae0beffeae5f4852eda9#94d8d54d0b8c1e768015ae0beffeae5f4852eda9"
 dependencies = [
  "psl",
  "serde",
@@ -1252,8 +1252,8 @@ dependencies = [
 
 [[package]]
 name = "carina-provider-resolver"
-version = "0.15.0"
-source = "git+https://github.com/carina-rs/carina?rev=00dd85fabfea5608867e81d1169d9b8017461a19#00dd85fabfea5608867e81d1169d9b8017461a19"
+version = "0.17.0"
+source = "git+https://github.com/carina-rs/carina?rev=94d8d54d0b8c1e768015ae0beffeae5f4852eda9#94d8d54d0b8c1e768015ae0beffeae5f4852eda9"
 dependencies = [
  "base64 0.22.1",
  "carina-core",
@@ -1279,8 +1279,8 @@ dependencies = [
 
 [[package]]
 name = "carina-sigstore-tlog"
-version = "0.15.0"
-source = "git+https://github.com/carina-rs/carina?rev=00dd85fabfea5608867e81d1169d9b8017461a19#00dd85fabfea5608867e81d1169d9b8017461a19"
+version = "0.17.0"
+source = "git+https://github.com/carina-rs/carina?rev=94d8d54d0b8c1e768015ae0beffeae5f4852eda9#94d8d54d0b8c1e768015ae0beffeae5f4852eda9"
 dependencies = [
  "base64 0.22.1",
  "p256",
@@ -3544,7 +3544,7 @@ version = "5.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "51e219e79014df21a225b1860a479e2dcd7cbd9130f4defd4bd0e191ea31d67d"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.21.7",
  "chrono",
  "getrandom 0.2.17",
  "http 1.4.2",
