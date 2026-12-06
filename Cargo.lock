@@ -1025,7 +1025,7 @@ dependencies = [
 [[package]]
 name = "carina-aws-types"
 version = "0.4.0"
-source = "git+https://github.com/carina-rs/carina-provider-aws?rev=7a375bfd7b4edb206f2b7adaceb70b8df63831e0#7a375bfd7b4edb206f2b7adaceb70b8df63831e0"
+source = "git+https://github.com/carina-rs/carina-provider-aws?rev=8257daeacb01037ff6d7917f1a40eb06c26a0717#8257daeacb01037ff6d7917f1a40eb06c26a0717"
 dependencies = [
  "aws-config",
  "aws-credential-types",
@@ -1089,7 +1089,7 @@ dependencies = [
 [[package]]
 name = "carina-docgen"
 version = "0.12.0"
-source = "git+https://github.com/carina-rs/carina-provider-aws?rev=7a375bfd7b4edb206f2b7adaceb70b8df63831e0#7a375bfd7b4edb206f2b7adaceb70b8df63831e0"
+source = "git+https://github.com/carina-rs/carina-provider-aws?rev=8257daeacb01037ff6d7917f1a40eb06c26a0717#8257daeacb01037ff6d7917f1a40eb06c26a0717"
 dependencies = [
  "anyhow",
  "carina-core",
@@ -3544,7 +3544,7 @@ version = "5.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "51e219e79014df21a225b1860a479e2dcd7cbd9130f4defd4bd0e191ea31d67d"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.21.7",
  "chrono",
  "getrandom 0.2.17",
  "http 1.4.2",
