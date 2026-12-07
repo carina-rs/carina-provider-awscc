@@ -41,7 +41,7 @@ Indicates whether a network interface created in this subnet receives an IPv6 ad
 
 ### `availability_zone`
 
-- **Type:** `awscc.AvailabilityZone.ZoneName (custom validator)`
+- **Type:** `awscc.AvailabilityZone.ZoneName (custom validator, DSL transform: HyphenToUnderscore)`
 - **Required:** No
 - **Create-only:** Yes
 

@@ -1111,16 +1111,18 @@ fn target_availability_zone_keeps_the_zone_identity_and_all_literal() {
     assert_eq!(members.len(), 2);
     assert!(matches!(
         members[0].raw_shape(),
-        RawShape::String {
-            identity_layer: StringIdentityParts {
-                identity: Some(_),
-                validate: Some(_),
-                ..
-            },
+        RawShape::Enum {
+            identity,
+            values: None,
+            validate: Some(_),
             ..
-        }
+        } if identity.to_string() == "awscc.AvailabilityZone.ZoneName"
     ));
     zone.validate(&string("ap-northeast-1a")).unwrap();
+    zone.validate(&enum_identifier(
+        "awscc.AvailabilityZone.ZoneName.ap_northeast_1a",
+    ))
+    .unwrap();
     zone.validate(&string("all")).unwrap();
     for value in ["", "ALL", "all\n", "all-zones", "not-a-zone"] {
         assert!(zone.validate(&string(value)).is_err(), "{value:?}");

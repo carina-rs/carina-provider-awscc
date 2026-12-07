@@ -2,6 +2,48 @@ use super::*;
 use carina_core::schema::RawShape;
 use serde_json::json;
 
+#[test]
+fn issue_639_string_identity_emission_preserves_catalog_open_enums() {
+    for identity in [
+        StringIdentity::AvailabilityZoneZoneName,
+        StringIdentity::Region,
+    ] {
+        let emitted = string_identity::emit_type(Some(identity), &StringConstraints::default());
+        assert!(matches!(
+            emitted.ty.raw_shape(),
+            RawShape::Enum { values: None, .. }
+        ));
+        assert_eq!(
+            string_identity::emit(Some(identity), &StringConstraints::default()),
+            emitted.rust
+        );
+    }
+}
+
+#[test]
+#[should_panic(expected = "open enum member constraints are not transportable")]
+fn issue_639_open_enum_member_lengths_are_not_silently_dropped() {
+    string_identity::emit_type(
+        Some(StringIdentity::Region),
+        &StringConstraints {
+            min_length: Some(1),
+            ..Default::default()
+        },
+    );
+}
+
+#[test]
+#[should_panic(expected = "open enum member constraints are not transportable")]
+fn issue_639_open_enum_member_patterns_are_not_silently_dropped() {
+    string_identity::emit(
+        Some(StringIdentity::AvailabilityZoneZoneName),
+        &StringConstraints {
+            pattern: Some(ApprovedPattern::whole("^ap-")),
+            ..Default::default()
+        },
+    );
+}
+
 fn emission_fixture(property: serde_json::Value) -> ParsedCfnSchema {
     ParsedCfnSchema::from_json(json!({
         "typeName":"AWS::Test::Emission", "properties":{"Probe":property}

@@ -8,6 +8,195 @@ use crate::test_support::{
     enum_identifier, field, string, try_validate_fixtures, validate_fixtures,
 };
 
+#[test]
+fn issue_639_subnet_az_accepts_identifier_and_string_spellings() {
+    let schema = super::generated::ec2::subnet::ec2_subnet_config().schema;
+    let az = field(&schema, "availability_zone");
+    for value in [
+        enum_identifier("awscc.AvailabilityZone.ZoneName.ap_northeast_1a"),
+        string("ap-northeast-1a"),
+    ] {
+        az.validate(&value).unwrap();
+    }
+    for value in [
+        enum_identifier("aws.AvailabilityZone.ZoneName.ap_northeast_1a"),
+        enum_identifier("awscc.AvailabilityZone.ZoneName.invalid"),
+        string("invalid"),
+    ] {
+        assert!(az.validate(&value).is_err(), "{value:?}");
+    }
+    validate_fixtures(&[(
+        "az_spellings.crn",
+        include_str!("../../../acceptance-tests/ec2_subnet/az_spellings.crn"),
+    )]);
+}
+
+#[test]
+fn issue_639_subscription_region_accepts_identifier_and_string_spellings() {
+    let schema = super::generated::sns::subscription::sns_subscription_config().schema;
+    let region = field(&schema, "region");
+    for value in [
+        enum_identifier("awscc.Region.ap_northeast_1"),
+        string("ap-northeast-1"),
+    ] {
+        region.validate(&value).unwrap();
+    }
+    for value in [
+        enum_identifier("aws.Region.ap_northeast_1"),
+        enum_identifier("awscc.Region.invalid"),
+        string("invalid"),
+    ] {
+        assert!(region.validate(&value).is_err(), "{value:?}");
+    }
+    for spelling in ["awscc.Region.ap_northeast_1", "'ap-northeast-1'"] {
+        let source = format!(
+            r#"
+provider awscc {{ region = awscc.Region.ap_northeast_1 }}
+awscc.sns.Subscription {{
+  protocol = https
+  endpoint = 'https://example.com/events'
+  topic_arn = 'arn:aws:sns:ap-northeast-1:123456789012:events'
+  region = {spelling}
+}}
+"#
+        );
+        validate_fixtures(&[("region_spellings.crn", &source)]);
+    }
+}
+
+#[test]
+fn issue_639_open_enum_spellings_canonicalize_to_the_same_stored_value() {
+    use carina_core::resource::{ConcreteValue, Resource, Value};
+    use carina_core::value::canonicalize_resources_with_schemas;
+
+    let registry = super::schema_registry();
+    for (resource_type, path, identifier, wire) in [
+        (
+            "ec2.Subnet",
+            "availability_zone",
+            "awscc.AvailabilityZone.ZoneName.ap_northeast_1a",
+            "ap-northeast-1a",
+        ),
+        (
+            "sns.Subscription",
+            "region",
+            "awscc.Region.ap_northeast_1",
+            "ap-northeast-1",
+        ),
+    ] {
+        let schema = &super::generated::get_config_by_type(resource_type)
+            .unwrap()
+            .schema;
+        let attr = field(schema, path);
+        // State read-back and desired inputs use the host's schema-driven
+        // canonicalization paths before the differ compares their values.
+        let stored = attr
+            .canonicalize_state(string(wire))
+            .into_present()
+            .unwrap();
+        assert!(matches!(
+            &stored,
+            Value::Concrete(ConcreteValue::CanonicalEnum(value)) if value.api_value() == wire
+        ));
+        for spelling in [enum_identifier(identifier), string(wire)] {
+            let mut desired = vec![
+                Resource::pending_with_provider("awscc", resource_type, None)
+                    .with_attribute(path, spelling),
+            ];
+            canonicalize_resources_with_schemas(&mut desired, &registry).unwrap();
+            assert_eq!(
+                desired[0].attributes.get(path).unwrap().to_snapshot(),
+                stored.to_snapshot(),
+                "{resource_type}.{path}: switching spelling must preserve state"
+            );
+            assert_eq!(
+                dsl_value_to_aws_with_defs(
+                    &crate::test_support::diagnostics(),
+                    desired[0].attributes.get(path).unwrap(),
+                    attr.as_type(),
+                    resource_type,
+                    path,
+                    schema.as_schema().defs(),
+                ),
+                Some(json!(wire))
+            );
+        }
+    }
+}
+
+#[test]
+fn issue_639_typed_module_argument_declarations_accept_enum_identifiers() {
+    use carina_core::parser::{IdentifiedCustomTypeDeclaration, ProviderContext};
+    use carina_core::provider::{
+        ProviderValidationInputs, provider_custom_types_from_factories,
+        validate_custom_type_with_factory,
+    };
+    use carina_core::resource::Value;
+    use carina_core::resource::knowledge::KnowledgeContext;
+    use std::sync::Arc;
+
+    // This is the host catalog used to resolve `arguments { x: awscc.Region }`:
+    // factory schemas/config -> FactoryCustomTypeResolver -> annotation declarations.
+    let factories: Arc<Vec<Box<dyn ProviderFactory>>> =
+        Arc::new(vec![Box::new(crate::AwsccProviderFactory)]);
+    let context = ProviderContext {
+        custom_types: provider_custom_types_from_factories(factories),
+        ..ProviderContext::new(carina_core::EnvironmentSnapshot::empty())
+    };
+    for (name, identifier, wire) in [
+        (
+            "awscc.AvailabilityZone.ZoneName",
+            "awscc.AvailabilityZone.ZoneName.ap_northeast_1a",
+            "ap-northeast-1a",
+        ),
+        (
+            "awscc.Region",
+            "awscc.Region.ap_northeast_1",
+            "ap-northeast-1",
+        ),
+    ] {
+        let owned = context
+            .known_custom_types()
+            .iter()
+            .find(|owned| owned.identity().to_string() == name)
+            .unwrap();
+        context
+            .custom_type_resolver()
+            .annotation_declaration(owned)
+            .unwrap();
+        let declarations = context
+            .custom_type_resolver()
+            .annotation_declarations(owned)
+            .unwrap();
+        assert!(!declarations["awscc"].is_empty());
+        for declaration in &declarations["awscc"] {
+            assert!(
+                matches!(declaration.raw_shape(), RawShape::Enum { values: None, .. }),
+                "{name} must have one declaration kind throughout the provider: {declaration:?}"
+            );
+            let declaration = IdentifiedCustomTypeDeclaration::new(declaration).unwrap();
+            let validate = |value: &Value| {
+                let known = value
+                    .knowledge(&KnowledgeContext::validation())
+                    .unwrap()
+                    .into_classification()
+                    .into_known()
+                    .unwrap();
+                validate_custom_type_with_factory(
+                    &crate::AwsccProviderFactory,
+                    declaration,
+                    &known,
+                    &ProviderValidationInputs::for_schema("awscc"),
+                )
+            };
+            validate(&enum_identifier(identifier)).unwrap();
+            validate(&string(wire)).unwrap();
+            assert!(validate(&string("invalid")).is_err());
+            assert!(validate(&enum_identifier(&identifier.replacen("awscc.", "aws.", 1))).is_err());
+        }
+    }
+}
+
 // In the order published by both sources:
 // https://docs.aws.amazon.com/Route53/latest/APIReference/API_VPC.html
 // https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-properties-route53-hostedzone-vpc.html
@@ -141,9 +330,12 @@ fn other_region_fields_and_provider_configuration_keep_the_awscc_region_domain()
             .schema;
         let region = field(schema, path);
         assert!(
-            matches!(region.as_type().raw_shape(),RawShape::String {identity_layer: StringIdentityParts {identity:Some(identity),..},..} if identity.to_string()=="awscc.Region")
+            matches!(region.as_type().raw_shape(), RawShape::Enum { identity, values: None, .. } if identity.to_string() == "awscc.Region")
         );
         region.validate(&string("ap-northeast-1")).unwrap();
+        region
+            .validate(&enum_identifier("awscc.Region.ap_northeast_1"))
+            .unwrap();
         assert!(
             region.validate(&string("us-isob-east-1")).is_err(),
             "{path}"

@@ -120,7 +120,7 @@ The Amazon Resource Name (ARN) of the service network.
 
 ### `service_region`
 
-- **Type:** `awscc.Region (custom validator)`
+- **Type:** `awscc.Region (custom validator, DSL transform: HyphenToUnderscore)`
 - **Required:** No
 - **Create-only:** Yes
 

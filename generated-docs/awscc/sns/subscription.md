@@ -77,7 +77,7 @@ When specified, sends undeliverable messages to the specified Amazon SQS dead-le
 
 ### `region`
 
-- **Type:** `awscc.Region (custom validator)`
+- **Type:** `awscc.Region (custom validator, DSL transform: HyphenToUnderscore)`
 - **Required:** No
 - **Write-only:** Yes
 

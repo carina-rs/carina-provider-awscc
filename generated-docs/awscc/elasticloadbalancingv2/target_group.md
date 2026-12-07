@@ -268,7 +268,7 @@ Shorthand formats: `instance` or `TargetType.instance`
 
 | Member | Type |
 |--------|------|
-| `member_0` | `awscc.AvailabilityZone.ZoneName (custom validator)` |
+| `member_0` | `awscc.AvailabilityZone.ZoneName (custom validator, DSL transform: HyphenToUnderscore)` |
 | `member_1` | `String (pattern: /^all\z/ (Full))` |
 
 ## Attribute Reference

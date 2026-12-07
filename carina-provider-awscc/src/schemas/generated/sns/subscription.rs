@@ -93,7 +93,7 @@ pub fn sns_subscription_config() -> AwsccSchemaConfig {
     schema = schema.attribute(build_redrive_policy_attribute());
     #[inline(never)]
     fn build_region_attribute() -> AttributeSchema {
-        AttributeSchema::optional("region", AttributeType::string_member(crate::schemas::string_identity::StringIdentity::Region.identity_layer(), carina_core::schema::StringMemberConstraints::new(None, None)))
+        AttributeSchema::optional("region", crate::schemas::string_identity::StringIdentity::Region.declaration())
                 .write_only()
                 .with_description("For cross-region subscriptions, the region in which the topic resides.If no region is specified, AWS CloudFormation uses the region of the caller as the default.")
                 .with_provider_name("Region")

@@ -212,7 +212,7 @@ pub fn ec2_ipam_pool_config() -> AwsccSchemaConfig {
     fn build_source_resource_attribute() -> AttributeSchema {
         AttributeSchema::optional("source_resource", AttributeType::struct_("SourceResource".to_string(), vec![StructField::required("resource_id", AttributeType::string()).with_provider_name("ResourceId").build(),
                     StructField::required("resource_owner", AttributeType::string()).with_provider_name("ResourceOwner").build(),
-                    StructField::required("resource_region", AttributeType::string_member(crate::schemas::string_identity::StringIdentity::Region.identity_layer(), carina_core::schema::StringMemberConstraints::new(None, None))).with_provider_name("ResourceRegion").build(),
+                    StructField::required("resource_region", crate::schemas::string_identity::StringIdentity::Region.declaration()).with_provider_name("ResourceRegion").build(),
                     StructField::required("resource_type", AttributeType::enum_(crate::schemas::namespace::awscc_identity("ResourceType", &crate::schemas::namespace::AwsccNamespace::new("ec2.IpamPool.SourceResource").expect("valid AWSCC namespace")).expect("valid AWSCC identity").into_core(), Some(vec!["vpc".to_string()]), vec![("vpc".to_string(), "vpc".to_string())], None, None)).with_provider_name("ResourceType").build()]))
                 .create_only()
                 .with_provider_name("SourceResource")
@@ -258,7 +258,7 @@ pub fn ec2_ipam_pool_config() -> AwsccSchemaConfig {
     #[inline(never)]
     fn build_schema_def_0() -> AttributeType { AttributeType::struct_("SourceResource".to_string(), vec![StructField::required("resource_id", AttributeType::string()).with_provider_name("ResourceId").build(),
                     StructField::required("resource_owner", AttributeType::string()).with_provider_name("ResourceOwner").build(),
-                    StructField::required("resource_region", AttributeType::string_member(crate::schemas::string_identity::StringIdentity::Region.identity_layer(), carina_core::schema::StringMemberConstraints::new(None, None))).with_provider_name("ResourceRegion").build(),
+                    StructField::required("resource_region", crate::schemas::string_identity::StringIdentity::Region.declaration()).with_provider_name("ResourceRegion").build(),
                     StructField::required("resource_type", AttributeType::enum_(crate::schemas::namespace::awscc_identity("ResourceType", &crate::schemas::namespace::AwsccNamespace::new("ec2.IpamPool.SourceResource").expect("valid AWSCC namespace")).expect("valid AWSCC identity").into_core(), Some(vec!["vpc".to_string()]), vec![("vpc".to_string(), "vpc".to_string())], None, None)).with_provider_name("ResourceType").build()]) }
     schema = schema.with_def("SourceResource", build_schema_def_0());
     AwsccSchemaConfig {

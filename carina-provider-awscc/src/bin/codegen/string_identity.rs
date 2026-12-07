@@ -1,4 +1,4 @@
-//! Lower identities plus local CFN constraints to string declarations.
+//! Lower string identities while preserving their catalog declaration kind.
 use super::*;
 
 #[cfg(test)]
@@ -181,37 +181,55 @@ pub(super) fn core_constructor(identity: StringIdentity) -> Option<&'static str>
 }
 
 pub(super) fn emit(identity: Option<StringIdentity>, constraints: &StringConstraints) -> String {
-    let pattern = emit_pattern_option(constraints.pattern.as_ref());
-    let length = emit_length_option(constraints.min_length, constraints.max_length);
-    let Some(identity) = identity else {
-        if !constraints.has_local_constraints() {
-            return "AttributeType::string()".into();
-        }
-        return format!("AttributeType::refined_string(None, {pattern}, {length}, None)");
-    };
-    let name = format!("crate::schemas::string_identity::StringIdentity::{identity:?}");
-    format!(
-        "AttributeType::string_member({name}.identity_layer(), carina_core::schema::StringMemberConstraints::new({pattern}, {length}))"
-    )
+    emit_type(identity, constraints).rust
 }
 
 pub(super) fn emit_type(
     identity: Option<StringIdentity>,
     constraints: &StringConstraints,
 ) -> EmittedType {
+    let pattern_rust = emit_pattern_option(constraints.pattern.as_ref());
+    let length_rust = emit_length_option(constraints.min_length, constraints.max_length);
     let pattern = constraints
         .pattern
         .as_ref()
         .map(|pattern| pattern.as_spec().clone());
     let length = type_emission::length(constraints.min_length, constraints.max_length);
-    let ty = match identity {
-        Some(identity) => carina_core::schema::AttributeType::string_member(
+    let Some(identity) = identity else {
+        let rust = if constraints.has_local_constraints() {
+            format!("AttributeType::refined_string(None, {pattern_rust}, {length_rust}, None)")
+        } else {
+            "AttributeType::string()".into()
+        };
+        return EmittedType::new(
+            rust,
+            AttributeType::refined_string(None, pattern, length, None),
+        );
+    };
+    let name = format!("crate::schemas::string_identity::StringIdentity::{identity:?}");
+    let declaration = identity.declaration();
+    if matches!(
+        declaration.raw_shape(),
+        carina_core::schema::RawShape::Enum { values: None, .. }
+    ) {
+        // Core schema admission rejects member constraints in enum bases,
+        // matching carina-aws-types::try_with_member_identity's open-enum rule.
+        // All current Region and ZoneName slots have no member constraints.
+        assert!(
+            !constraints.has_local_constraints(),
+            "open enum member constraints are not transportable: {identity:?}"
+        );
+        return EmittedType::new(format!("{name}.declaration()"), declaration);
+    }
+    EmittedType::new(
+        format!(
+            "AttributeType::string_member({name}.identity_layer(), carina_core::schema::StringMemberConstraints::new({pattern_rust}, {length_rust}))"
+        ),
+        AttributeType::string_member(
             identity.identity_layer(),
             carina_core::schema::StringMemberConstraints::new(pattern, length),
         ),
-        None => carina_core::schema::AttributeType::refined_string(None, pattern, length, None),
-    };
-    EmittedType::new(emit(identity, constraints), ty)
+    )
 }
 
 impl StringConstraints {

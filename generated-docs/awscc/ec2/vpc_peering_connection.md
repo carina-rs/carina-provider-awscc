@@ -32,7 +32,7 @@ awscc.ec2.VpcPeeringConnection {
 
 ### `assume_role_region`
 
-- **Type:** `awscc.Region (custom validator)`
+- **Type:** `awscc.Region (custom validator, DSL transform: HyphenToUnderscore)`
 - **Required:** No
 - **Create-only:** Yes
 - **Write-only:** Yes
@@ -49,7 +49,7 @@ The AWS account ID of the owner of the accepter VPC.
 
 ### `peer_region`
 
-- **Type:** `awscc.Region (custom validator)`
+- **Type:** `awscc.Region (custom validator, DSL transform: HyphenToUnderscore)`
 - **Required:** No
 - **Create-only:** Yes
 
