@@ -22,7 +22,7 @@ pub fn ec2_subnet_config() -> AwsccSchemaConfig {
     schema = schema.attribute(build_assign_ipv6_address_on_creation_attribute());
     #[inline(never)]
     fn build_availability_zone_attribute() -> AttributeSchema {
-        AttributeSchema::optional("availability_zone", AttributeType::string_member(crate::schemas::string_identity::StringIdentity::AvailabilityZoneZoneName.identity_layer(), carina_core::schema::StringMemberConstraints::new(None, None)))
+        AttributeSchema::optional("availability_zone", crate::schemas::string_identity::StringIdentity::AvailabilityZoneZoneName.declaration())
                 .create_only()
                 .with_description("The Availability Zone of the subnet. If you update this property, you must also update the ``CidrBlock`` property.")
                 .with_provider_name("AvailabilityZone")

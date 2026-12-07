@@ -105,7 +105,7 @@ Shorthand formats: `free` or `Tier.free`
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `region_name` | `awscc.Region (custom validator)` | Yes | The name of the region. |
+| `region_name` | `awscc.Region (custom validator, DSL transform: HyphenToUnderscore)` | Yes | The name of the region. |
 
 ## Attribute Reference
 

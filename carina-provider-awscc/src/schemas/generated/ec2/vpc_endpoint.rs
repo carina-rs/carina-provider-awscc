@@ -155,7 +155,7 @@ pub fn ec2_vpc_endpoint_config() -> AwsccSchemaConfig {
     schema = schema.attribute(build_service_network_arn_attribute());
     #[inline(never)]
     fn build_service_region_attribute() -> AttributeSchema {
-        AttributeSchema::optional("service_region", AttributeType::string_member(crate::schemas::string_identity::StringIdentity::Region.identity_layer(), carina_core::schema::StringMemberConstraints::new(None, None)))
+        AttributeSchema::optional("service_region", crate::schemas::string_identity::StringIdentity::Region.declaration())
                 .create_only()
                 .with_description("Describes a Region.")
                 .with_provider_name("ServiceRegion")

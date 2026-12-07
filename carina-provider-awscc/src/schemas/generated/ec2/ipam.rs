@@ -91,7 +91,7 @@ pub fn ec2_ipam_config() -> AwsccSchemaConfig {
     schema = schema.attribute(build_metered_account_attribute());
     #[inline(never)]
     fn build_operating_regions_attribute() -> AttributeSchema {
-        AttributeSchema::optional("operating_regions", AttributeType::refined_list(AttributeType::struct_("IpamOperatingRegion".to_string(), vec![StructField::required("region_name", AttributeType::string_member(crate::schemas::string_identity::StringIdentity::Region.identity_layer(), carina_core::schema::StringMemberConstraints::new(None, None))).with_description("The name of the region.").with_provider_name("RegionName").build()]), false, None, carina_core::schema::ListElements::Unique))
+        AttributeSchema::optional("operating_regions", AttributeType::refined_list(AttributeType::struct_("IpamOperatingRegion".to_string(), vec![StructField::required("region_name", crate::schemas::string_identity::StringIdentity::Region.declaration()).with_description("The name of the region.").with_provider_name("RegionName").build()]), false, None, carina_core::schema::ListElements::Unique))
                 .with_description("The regions IPAM is enabled for. Allows pools to be created in these regions, as well as enabling monitoring")
                 .with_provider_name("OperatingRegions")
                 .with_block_name("operating_region")

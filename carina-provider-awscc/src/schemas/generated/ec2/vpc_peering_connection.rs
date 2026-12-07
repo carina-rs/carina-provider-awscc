@@ -14,7 +14,7 @@ pub fn ec2_vpc_peering_connection_config() -> AwsccSchemaConfig {
         .with_description("Resource Type definition for AWS::EC2::VPCPeeringConnection");
     #[inline(never)]
     fn build_assume_role_region_attribute() -> AttributeSchema {
-        AttributeSchema::optional("assume_role_region", AttributeType::string_member(crate::schemas::string_identity::StringIdentity::Region.identity_layer(), carina_core::schema::StringMemberConstraints::new(None, None)))
+        AttributeSchema::optional("assume_role_region", crate::schemas::string_identity::StringIdentity::Region.declaration())
                 .create_only()
                 .write_only()
                 .with_description("The Region code to use when calling Security Token Service (STS) to assume the PeerRoleArn, if provided.")
@@ -40,7 +40,7 @@ pub fn ec2_vpc_peering_connection_config() -> AwsccSchemaConfig {
     schema = schema.attribute(build_peer_owner_id_attribute());
     #[inline(never)]
     fn build_peer_region_attribute() -> AttributeSchema {
-        AttributeSchema::optional("peer_region", AttributeType::string_member(crate::schemas::string_identity::StringIdentity::Region.identity_layer(), carina_core::schema::StringMemberConstraints::new(None, None)))
+        AttributeSchema::optional("peer_region", crate::schemas::string_identity::StringIdentity::Region.declaration())
                 .create_only()
                 .with_description("The Region code for the accepter VPC, if the accepter VPC is located in a Region other than the Region in which you make the request.")
                 .with_provider_name("PeerRegion")

@@ -17534,6 +17534,9 @@ mod tests {
     fn expected_type_prefix(expected: &str) -> String {
         if let Some(Some(identity)) = string_identity::from_constructor(expected) {
             let name = format!("crate::schemas::string_identity::StringIdentity::{identity:?}");
+            if string_identity::is_open_enum(identity) {
+                return format!("{name}.declaration()");
+            }
             return format!("AttributeType::string_member({name}.identity_layer(), ");
         }
         if expected == "carina_core::schema::types::positive_int()" {

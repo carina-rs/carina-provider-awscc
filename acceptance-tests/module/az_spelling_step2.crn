@@ -1,0 +1,23 @@
+# Module - AvailabilityZone spelling switch test
+
+provider awscc {
+  region = awscc.Region.ap_northeast_1
+}
+
+let network = use { source = './modules/network' }
+
+let direct_vpc = awscc.ec2.Vpc {
+  cidr_block = '10.201.0.0/16'
+}
+
+let direct_subnet = awscc.ec2.Subnet {
+  vpc_id            = direct_vpc.vpc_id
+  cidr_block        = '10.201.1.0/24'
+  availability_zone = 'ap-northeast-1a'
+}
+
+let net = network {
+  cidr_block  = '10.202.0.0/16'
+  subnet_cidr = '10.202.1.0/24'
+  az          = 'ap-northeast-1a'
+}

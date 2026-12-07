@@ -1,4 +1,4 @@
-//! Catalog bindings for reusable String definitions, separate from member constraints.
+//! Catalog bindings for String and open enum definitions, separate from member constraints.
 use carina_core::schema::{AttributeType, CustomValidator, StringIdentityLayer, TypeIdentity};
 #[cfg(any(test, feature = "test-utils"))]
 use carina_core::schema::{RawShape, StringIdentityParts};
@@ -189,7 +189,7 @@ impl StringIdentity {
     }
 
     /// Catalog declarations have no knowledge of the CFN slot using them.
-    pub(crate) fn declaration(self) -> AttributeType {
+    pub fn declaration(self) -> AttributeType {
         match self {
             Self::AccountId => crate::schemas::catalog::aws_account_id(),
             Self::Arn => super::catalog::arn(),

@@ -226,7 +226,7 @@ Shorthand formats: `create_in_progress` or `State.create_in_progress`
 |-------|------|----------|-------------|
 | `resource_id` | `String` | Yes |  |
 | `resource_owner` | `String` | Yes |  |
-| `resource_region` | `awscc.Region (custom validator)` | Yes |  |
+| `resource_region` | `awscc.Region (custom validator, DSL transform: HyphenToUnderscore)` | Yes |  |
 | `resource_type` | [ResourceType](#source_resourceresource_type-resourcetype) | Yes |  |
 
 ## Attribute Reference
