@@ -36,7 +36,7 @@ swap_crn() {
     local source_crn="$1"
     local work_dir="$2"
 
-    cp "$source_crn" "$work_dir/main.crn"
+    cp "$source_crn" "$work_dir/main.crn" || return 1
     prepare_work_dir "$work_dir"
 }
 
@@ -69,7 +69,12 @@ run_step() {
     local extra_args="${5:-}"
 
     printf "  %-55s " "$description"
-    swap_crn "$source_crn" "$work_dir"
+    if ! swap_crn "$source_crn" "$work_dir"; then
+        echo "FAIL"
+        echo "  ERROR: could not install or initialize $source_crn"
+        TOTAL_FAILED=$((TOTAL_FAILED + 1))
+        return 1
+    fi
 
     local output
     if output=$(cd "$work_dir" && "$CARINA_BIN" $command $extra_args . 2>&1); then
@@ -127,7 +132,12 @@ run_plan_verify() {
     local source_crn="$3"
 
     printf "  %-55s " "$description"
-    swap_crn "$source_crn" "$work_dir"
+    if ! swap_crn "$source_crn" "$work_dir"; then
+        echo "FAIL"
+        echo "  ERROR: could not install or initialize $source_crn"
+        TOTAL_FAILED=$((TOTAL_FAILED + 1))
+        return 1
+    fi
 
     local output
     local rc
@@ -162,30 +172,31 @@ destroy_work_dir() {
     local step2="$2"
     local step1="$3"
     local any_success=false
+    local swap_failed=0
 
     # Disable set -e to ensure all destroy attempts run
     set +e
     echo "  Cleanup: destroying resources..."
-    swap_crn "$step2" "$work_dir"
+    swap_crn "$step2" "$work_dir" || swap_failed=1
     if cd "$work_dir" && "$CARINA_BIN" destroy --auto-approve . 2>&1; then
         any_success=true
     fi
-    swap_crn "$step1" "$work_dir"
+    swap_crn "$step1" "$work_dir" || swap_failed=1
     if cd "$work_dir" && "$CARINA_BIN" destroy --auto-approve . 2>&1; then
         any_success=true
     fi
     # Retry: resources may have dependencies that prevent deletion on first pass
-    swap_crn "$step2" "$work_dir"
+    swap_crn "$step2" "$work_dir" || swap_failed=1
     if cd "$work_dir" && "$CARINA_BIN" destroy --auto-approve . 2>&1; then
         any_success=true
     fi
-    swap_crn "$step1" "$work_dir"
+    swap_crn "$step1" "$work_dir" || swap_failed=1
     if cd "$work_dir" && "$CARINA_BIN" destroy --auto-approve . 2>&1; then
         any_success=true
     fi
     set -e
 
-    if [ "$any_success" = false ]; then
+    if [ "$any_success" = false ] || [ "$swap_failed" -ne 0 ]; then
         return 1
     fi
     release_acceptance_work_dir "$work_dir"
@@ -206,7 +217,11 @@ run_test() {
 
     local work_dir
     local injected_dir
-    inject_provider_source "$step1" injected_dir || return 1
+    if ! inject_provider_source "$step1" injected_dir; then
+        printf "  %-55s %s\n" "step1: inject provider source ($test_name)" "FAIL"
+        TOTAL_FAILED=$((TOTAL_FAILED + 1))
+        return 1
+    fi
     if ! register_acceptance_work_dir \
         "simhash_update/$test_name" "$injected_dir/main.crn" work_dir; then
         rm -rf "$injected_dir"
@@ -289,20 +304,21 @@ cleanup_single() {
     local work_dir="$1"
     local source_crn="$2"
     local any_success=false
+    local swap_failed=0
 
     set +e
     echo "  Cleanup: destroying resources..."
-    swap_crn "$source_crn" "$work_dir"
+    swap_crn "$source_crn" "$work_dir" || swap_failed=1
     if cd "$work_dir" && "$CARINA_BIN" destroy --auto-approve . 2>&1; then
         any_success=true
     fi
-    swap_crn "$source_crn" "$work_dir"
+    swap_crn "$source_crn" "$work_dir" || swap_failed=1
     if cd "$work_dir" && "$CARINA_BIN" destroy --auto-approve . 2>&1; then
         any_success=true
     fi
     set -e
 
-    if [ "$any_success" = false ]; then
+    if [ "$any_success" = false ] || [ "$swap_failed" -ne 0 ]; then
         return 1
     fi
     release_acceptance_work_dir "$work_dir"
@@ -322,7 +338,11 @@ run_test_single() {
 
     local work_dir
     local injected_dir
-    inject_provider_source "$source_crn" injected_dir || return 1
+    if ! inject_provider_source "$source_crn" injected_dir; then
+        printf "  %-55s %s\n" "step1: inject provider source ($test_name)" "FAIL"
+        TOTAL_FAILED=$((TOTAL_FAILED + 1))
+        return 1
+    fi
     if ! register_acceptance_work_dir \
         "simhash_update/$test_name" "$injected_dir/main.crn" work_dir; then
         rm -rf "$injected_dir"
@@ -373,14 +393,14 @@ echo ""
 run_test "ec2_eip" \
     "$SCRIPT_DIR/ec2_eip_step1.crn" \
     "$SCRIPT_DIR/ec2_eip_step2.crn" \
-    "Test 1: EC2 EIP (tag update, Case A: create-only props exist but not set)"
+    "Test 1: EC2 EIP (tag update, Case A: create-only props exist but not set)" || true
 
 # Test 2: EC2 IPAM - Case B: schema has no create-only props at all
 # Apply + plan-verify + destroy only (IPAM doesn't support Update via CloudControl, see #595)
 # This verifies SimHash produces deterministic identifiers for Case B resources.
 run_test_single "ec2_ipam" \
     "$SCRIPT_DIR/ec2_ipam_step1.crn" \
-    "Test 2: EC2 IPAM (apply+verify+destroy, Case B: no create-only props)"
+    "Test 2: EC2 IPAM (apply+verify+destroy, Case B: no create-only props)" || true
 
 echo "════════════════════════════════════════"
 echo "Total: $TOTAL_PASSED passed, $TOTAL_FAILED failed"

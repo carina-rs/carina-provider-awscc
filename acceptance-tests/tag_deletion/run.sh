@@ -148,7 +148,10 @@ swap_crn() {
     local target="$2"
     local injected_dir
     inject_provider_source "$src" injected_dir || return 1
-    cp "$injected_dir/main.crn" "$target/main.crn"
+    if ! cp "$injected_dir/main.crn" "$target/main.crn"; then
+        rm -rf "$injected_dir"
+        return 1
+    fi
     rm -rf "$injected_dir"
 }
 
@@ -167,7 +170,11 @@ run_test() {
 
     local work_dir
     local injected_dir
-    inject_provider_source "$step1" injected_dir || return 1
+    if ! inject_provider_source "$step1" injected_dir; then
+        printf "  %-55s %s\n" "step1: inject provider source ($test_name)" "FAIL"
+        TOTAL_FAILED=$((TOTAL_FAILED + 1))
+        return 1
+    fi
     if ! register_acceptance_work_dir \
         "tag_deletion/$test_name" "$injected_dir/main.crn" work_dir; then
         rm -rf "$injected_dir"
@@ -204,7 +211,12 @@ run_test() {
     fi
 
     # Swap in step2 config (providers are the same, lock already present)
-    swap_crn "$step2" "$work_dir"
+    if ! swap_crn "$step2" "$work_dir"; then
+        printf "  %-55s %s\n" "step2: swap config" "FAIL"
+        TOTAL_FAILED=$((TOTAL_FAILED + 1))
+        cleanup_registered_work_dir "$work_dir" destroy_work_dir || true
+        return 1
+    fi
 
     # Step 2: Apply modified config (tag(s) removed)
     if ! run_step "$work_dir" "step2: apply tag removal" "apply" "--auto-approve"; then
@@ -236,49 +248,49 @@ echo ""
 run_test "ec2_vpc" \
     "$SCRIPT_DIR/ec2_vpc_step1.crn" \
     "$SCRIPT_DIR/ec2_vpc_step2.crn" \
-    "Test 1: EC2 VPC (remove one tag key)"
+    "Test 1: EC2 VPC (remove one tag key)" || true
 
 # Test 2: S3 Bucket - tag removal via CloudControl "remove" patch
 run_test "s3_bucket" \
     "$SCRIPT_DIR/s3_bucket_step1.crn" \
     "$SCRIPT_DIR/s3_bucket_step2.crn" \
-    "Test 2: S3 Bucket (remove one tag key)"
+    "Test 2: S3 Bucket (remove one tag key)" || true
 
 # Test 3: IAM Role - tag removal via CloudControl "remove" patch
 run_test "iam_role" \
     "$SCRIPT_DIR/iam_role_step1.crn" \
     "$SCRIPT_DIR/iam_role_step2.crn" \
-    "Test 3: IAM Role (remove one tag key)"
+    "Test 3: IAM Role (remove one tag key)" || true
 
 # Test 4: EC2 NAT Gateway - tag removal via CloudControl "remove" patch
 run_test "ec2_nat_gateway" \
     "$SCRIPT_DIR/ec2_nat_gateway_step1.crn" \
     "$SCRIPT_DIR/ec2_nat_gateway_step2.crn" \
-    "Test 4: EC2 NAT Gateway (remove one tag key)"
+    "Test 4: EC2 NAT Gateway (remove one tag key)" || true
 
 # Test 5: EC2 VPC - entire tags block removal
 run_test "ec2_vpc_all_tags" \
     "$SCRIPT_DIR/ec2_vpc_step1.crn" \
     "$SCRIPT_DIR/ec2_vpc_step3.crn" \
-    "Test 5: EC2 VPC (remove entire tags block)"
+    "Test 5: EC2 VPC (remove entire tags block)" || true
 
 # Test 6: S3 Bucket - entire tags block removal
 run_test "s3_bucket_all_tags" \
     "$SCRIPT_DIR/s3_bucket_step1.crn" \
     "$SCRIPT_DIR/s3_bucket_step3.crn" \
-    "Test 6: S3 Bucket (remove entire tags block)"
+    "Test 6: S3 Bucket (remove entire tags block)" || true
 
 # Test 7: IAM Role - entire tags block removal
 run_test "iam_role_all_tags" \
     "$SCRIPT_DIR/iam_role_step1.crn" \
     "$SCRIPT_DIR/iam_role_step3.crn" \
-    "Test 7: IAM Role (remove entire tags block)"
+    "Test 7: IAM Role (remove entire tags block)" || true
 
 # Test 8: EC2 NAT Gateway - entire tags block removal
 run_test "ec2_nat_gateway_all_tags" \
     "$SCRIPT_DIR/ec2_nat_gateway_step1.crn" \
     "$SCRIPT_DIR/ec2_nat_gateway_step3.crn" \
-    "Test 8: EC2 NAT Gateway (remove entire tags block)"
+    "Test 8: EC2 NAT Gateway (remove entire tags block)" || true
 
 echo "════════════════════════════════════════"
 echo "Total: $TOTAL_PASSED passed, $TOTAL_FAILED failed"

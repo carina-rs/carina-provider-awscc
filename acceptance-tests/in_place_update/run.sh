@@ -50,7 +50,7 @@ swap_crn() {
     local source_crn="$1"
     local work_dir="$2"
 
-    cp "$source_crn" "$work_dir/main.crn"
+    cp "$source_crn" "$work_dir/main.crn" || return 1
     prepare_work_dir "$work_dir"
 }
 
@@ -83,7 +83,12 @@ run_step() {
     local extra_args="${5:-}"
 
     printf "  %-55s " "$description"
-    swap_crn "$source_crn" "$work_dir"
+    if ! swap_crn "$source_crn" "$work_dir"; then
+        echo "FAIL"
+        echo "  ERROR: could not install or initialize $source_crn"
+        TOTAL_FAILED=$((TOTAL_FAILED + 1))
+        return 1
+    fi
 
     local output
     if output=$(cd "$work_dir" && "$CARINA_BIN" $command $extra_args . 2>&1); then
@@ -141,7 +146,12 @@ run_plan_verify() {
     local source_crn="$3"
 
     printf "  %-55s " "$description"
-    swap_crn "$source_crn" "$work_dir"
+    if ! swap_crn "$source_crn" "$work_dir"; then
+        echo "FAIL"
+        echo "  ERROR: could not install or initialize $source_crn"
+        TOTAL_FAILED=$((TOTAL_FAILED + 1))
+        return 1
+    fi
 
     local output
     local rc
@@ -176,30 +186,31 @@ destroy_work_dir() {
     local step2="$2"
     local step1="$3"
     local any_success=false
+    local swap_failed=0
 
     # Disable set -e to ensure all destroy attempts run
     set +e
     echo "  Cleanup: destroying resources..."
-    swap_crn "$step2" "$work_dir"
+    swap_crn "$step2" "$work_dir" || swap_failed=1
     if cd "$work_dir" && "$CARINA_BIN" destroy --auto-approve . 2>&1; then
         any_success=true
     fi
-    swap_crn "$step1" "$work_dir"
+    swap_crn "$step1" "$work_dir" || swap_failed=1
     if cd "$work_dir" && "$CARINA_BIN" destroy --auto-approve . 2>&1; then
         any_success=true
     fi
     # Retry: resources may have dependencies that prevent deletion on first pass
-    swap_crn "$step2" "$work_dir"
+    swap_crn "$step2" "$work_dir" || swap_failed=1
     if cd "$work_dir" && "$CARINA_BIN" destroy --auto-approve . 2>&1; then
         any_success=true
     fi
-    swap_crn "$step1" "$work_dir"
+    swap_crn "$step1" "$work_dir" || swap_failed=1
     if cd "$work_dir" && "$CARINA_BIN" destroy --auto-approve . 2>&1; then
         any_success=true
     fi
     set -e
 
-    if [ "$any_success" = false ]; then
+    if [ "$any_success" = false ] || [ "$swap_failed" -ne 0 ]; then
         return 1
     fi
     release_acceptance_work_dir "$work_dir"
@@ -220,7 +231,11 @@ run_test() {
 
     local work_dir
     local injected_dir
-    inject_provider_source "$step1" injected_dir || return 1
+    if ! inject_provider_source "$step1" injected_dir; then
+        printf "  %-55s %s\n" "step1: inject provider source ($test_name)" "FAIL"
+        TOTAL_FAILED=$((TOTAL_FAILED + 1))
+        return 1
+    fi
     if ! register_acceptance_work_dir \
         "in_place_update/$test_name" "$injected_dir/main.crn" work_dir; then
         rm -rf "$injected_dir"
@@ -305,121 +320,121 @@ echo ""
 run_test "logs_log_group" \
     "$SCRIPT_DIR/logs_log_group_step1.crn" \
     "$SCRIPT_DIR/logs_log_group_step2.crn" \
-    "Test 1: Logs Log Group (retention_in_days 7 -> 14)"
+    "Test 1: Logs Log Group (retention_in_days 7 -> 14)" || true
 
 # Test 2: S3 Bucket - toggle versioning (Enabled -> Disabled)
 run_test "s3_bucket" \
     "$SCRIPT_DIR/s3_bucket_step1.crn" \
     "$SCRIPT_DIR/s3_bucket_step2.crn" \
-    "Test 2: S3 Bucket (versioning Enabled -> Disabled)"
+    "Test 2: S3 Bucket (versioning Enabled -> Disabled)" || true
 
 # Test 3: EC2 VPC - toggle enable_dns_hostnames (false -> true)
 run_test "ec2_vpc" \
     "$SCRIPT_DIR/ec2_vpc_step1.crn" \
     "$SCRIPT_DIR/ec2_vpc_step2.crn" \
-    "Test 3: EC2 VPC (enable_dns_hostnames false -> true)"
+    "Test 3: EC2 VPC (enable_dns_hostnames false -> true)" || true
 
 # Test 4: EC2 Subnet - toggle map_public_ip_on_launch (false -> true)
 run_test "ec2_subnet" \
     "$SCRIPT_DIR/ec2_subnet_step1.crn" \
     "$SCRIPT_DIR/ec2_subnet_step2.crn" \
-    "Test 4: EC2 Subnet (map_public_ip_on_launch false -> true)"
+    "Test 4: EC2 Subnet (map_public_ip_on_launch false -> true)" || true
 
 # Test 5: IAM Role - change max_session_duration (3600 -> 7200)
 run_test "iam_role" \
     "$SCRIPT_DIR/iam_role_step1.crn" \
     "$SCRIPT_DIR/iam_role_step2.crn" \
-    "Test 5: IAM Role (max_session_duration 3600 -> 7200)"
+    "Test 5: IAM Role (max_session_duration 3600 -> 7200)" || true
 
 # Test 6: EC2 Transit Gateway - change description
 run_test "ec2_transit_gateway" \
     "$SCRIPT_DIR/ec2_transit_gateway_step1.crn" \
     "$SCRIPT_DIR/ec2_transit_gateway_step2.crn" \
-    "Test 6: EC2 Transit Gateway (description update)"
+    "Test 6: EC2 Transit Gateway (description update)" || true
 
 # Test 7: EC2 Security Group - add ingress rule
 run_test "ec2_security_group" \
     "$SCRIPT_DIR/ec2_security_group_step1.crn" \
     "$SCRIPT_DIR/ec2_security_group_step2.crn" \
-    "Test 7: EC2 Security Group (add HTTPS ingress rule)"
+    "Test 7: EC2 Security Group (add HTTPS ingress rule)" || true
 
 # Test 8: EC2 Security Group Ingress - change description
 run_test "ec2_security_group_ingress" \
     "$SCRIPT_DIR/ec2_security_group_ingress_step1.crn" \
     "$SCRIPT_DIR/ec2_security_group_ingress_step2.crn" \
-    "Test 8: EC2 Security Group Ingress (description update)"
+    "Test 8: EC2 Security Group Ingress (description update)" || true
 
 # Test 9: EC2 Security Group Egress - change description
 run_test "ec2_security_group_egress" \
     "$SCRIPT_DIR/ec2_security_group_egress_step1.crn" \
     "$SCRIPT_DIR/ec2_security_group_egress_step2.crn" \
-    "Test 9: EC2 Security Group Egress (description update)"
+    "Test 9: EC2 Security Group Egress (description update)" || true
 
 # Test 10: EC2 EIP - update tags
 run_test "ec2_eip" \
     "$SCRIPT_DIR/ec2_eip_step1.crn" \
     "$SCRIPT_DIR/ec2_eip_step2.crn" \
-    "Test 10: EC2 EIP (tags update)"
+    "Test 10: EC2 EIP (tags update)" || true
 
 # Test 11: EC2 Route Table - update tags
 run_test "ec2_route_table" \
     "$SCRIPT_DIR/ec2_route_table_step1.crn" \
     "$SCRIPT_DIR/ec2_route_table_step2.crn" \
-    "Test 11: EC2 Route Table (tags update)"
+    "Test 11: EC2 Route Table (tags update)" || true
 
 # Test 12: EC2 Flow Log - update tags
 run_test "ec2_flow_log" \
     "$SCRIPT_DIR/ec2_flow_log_step1.crn" \
     "$SCRIPT_DIR/ec2_flow_log_step2.crn" \
-    "Test 12: EC2 Flow Log (tags update)"
+    "Test 12: EC2 Flow Log (tags update)" || true
 
 # Test 13: EC2 NAT Gateway - update tags
 run_test "ec2_nat_gateway" \
     "$SCRIPT_DIR/ec2_nat_gateway_step1.crn" \
     "$SCRIPT_DIR/ec2_nat_gateway_step2.crn" \
-    "Test 13: EC2 NAT Gateway (tags update)"
+    "Test 13: EC2 NAT Gateway (tags update)" || true
 
 # Test 14: EC2 Egress Only Internet Gateway - update tags
 run_test "ec2_egress_only_internet_gateway" \
     "$SCRIPT_DIR/ec2_egress_only_internet_gateway_step1.crn" \
     "$SCRIPT_DIR/ec2_egress_only_internet_gateway_step2.crn" \
-    "Test 14: EC2 Egress Only Internet Gateway (tags update)"
+    "Test 14: EC2 Egress Only Internet Gateway (tags update)" || true
 
 # Test 15: EC2 VPC Endpoint - add policy_document
 run_test "ec2_vpc_endpoint" \
     "$SCRIPT_DIR/ec2_vpc_endpoint_step1.crn" \
     "$SCRIPT_DIR/ec2_vpc_endpoint_step2.crn" \
-    "Test 15: EC2 VPC Endpoint (add policy_document)"
+    "Test 15: EC2 VPC Endpoint (add policy_document)" || true
 
 # Test 16: EC2 VPC Peering Connection - update tags
 run_test "ec2_vpc_peering_connection" \
     "$SCRIPT_DIR/ec2_vpc_peering_connection_step1.crn" \
     "$SCRIPT_DIR/ec2_vpc_peering_connection_step2.crn" \
-    "Test 16: EC2 VPC Peering Connection (tags update)"
+    "Test 16: EC2 VPC Peering Connection (tags update)" || true
 
 # Test 17: EC2 Transit Gateway Attachment - update tags
 run_test "ec2_transit_gateway_attachment" \
     "$SCRIPT_DIR/ec2_transit_gateway_attachment_step1.crn" \
     "$SCRIPT_DIR/ec2_transit_gateway_attachment_step2.crn" \
-    "Test 17: EC2 Transit Gateway Attachment (tags update)"
+    "Test 17: EC2 Transit Gateway Attachment (tags update)" || true
 
 # Test 18: EC2 Route - change route target (IGW -> NAT GW)
 run_test "ec2_route" \
     "$SCRIPT_DIR/ec2_route_step1.crn" \
     "$SCRIPT_DIR/ec2_route_step2.crn" \
-    "Test 18: EC2 Route (target IGW -> NAT GW)"
+    "Test 18: EC2 Route (target IGW -> NAT GW)" || true
 
 # Test 19: EC2 IPAM Pool - change description
 run_test "ec2_ipam_pool" \
     "$SCRIPT_DIR/ec2_ipam_pool_step1.crn" \
     "$SCRIPT_DIR/ec2_ipam_pool_step2.crn" \
-    "Test 19: EC2 IPAM Pool (description update)"
+    "Test 19: EC2 IPAM Pool (description update)" || true
 
 # Test 20: EC2 VPC Endpoint (Interface) - change private_dns_enabled (false -> true)
 run_test "ec2_vpc_endpoint_interface" \
     "$SCRIPT_DIR/ec2_vpc_endpoint_interface_step1.crn" \
     "$SCRIPT_DIR/ec2_vpc_endpoint_interface_step2.crn" \
-    "Test 20: EC2 VPC Endpoint Interface (private_dns_enabled false -> true)"
+    "Test 20: EC2 VPC Endpoint Interface (private_dns_enabled false -> true)" || true
 
 echo "════════════════════════════════════════"
 echo "Total: $TOTAL_PASSED passed, $TOTAL_FAILED failed"
