@@ -367,6 +367,7 @@ if ! load_certificate_arn; then
 fi
 
 if ! inject_provider_source "$SCRIPT_DIR/step1.crn" INJECTED_DIR; then
+    printf "  %-55s %s\n" "step1: inject provider source" "FAIL"
     TOTAL_FAILED=$((TOTAL_FAILED + 1))
     exit 1
 fi

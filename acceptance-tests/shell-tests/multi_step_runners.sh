@@ -53,6 +53,19 @@ register_acceptance_work_dir() {
 prepare_work_dir() {
     if in_cleanup; then
         [ "$FAIL_AT" != cleanup_swap ] || return 1
+        # Isolate each single-step swap so neither failure guard is redundant.
+        if [[ "$FAIL_AT" == cleanup_single_swap[12] ]] &&
+           [[ " ${FUNCNAME[*]} " == *" cleanup_single "* ]]; then
+            local index=0
+            [ ! -f "$1/cleanup-swap-index" ] || index=$(<"$1/cleanup-swap-index")
+            index=$((index + 1))
+            echo "$index" > "$1/cleanup-swap-index"
+            if [ "$FAIL_AT" = "cleanup_single_swap$index" ]; then
+                echo "single_swap_failure:$index" >> "$CASE_LOG"
+                return 1
+            fi
+            echo "single_swap_success:$index" >> "$CASE_LOG"
+        fi
         if [ "$FAIL_AT" = cleanup_restore_swap ] &&
            [[ " ${FUNCNAME[*]} " == *" destroy_work_dir "* ]]; then
             local index=0
@@ -181,6 +194,9 @@ for SUITE in tag_deletion attribute_removal in_place_update create_before_destro
     case "$SUITE" in
         attribute_removal|in_place_update|simhash_update) scenarios="$scenarios cleanup_copy cleanup_swap cleanup_restore_swap" ;;
     esac
+    if [ "$SUITE" = simhash_update ]; then
+        scenarios="$scenarios cleanup_single_swap1 cleanup_single_swap2"
+    fi
     case "$SUITE" in
         in_place_update|create_before_destroy|simhash_update) scenarios="$scenarios ids1 ids2 identifiers" ;;
     esac
@@ -204,7 +220,7 @@ for SUITE in tag_deletion attribute_removal in_place_update create_before_destro
             ids1|ids2|identifiers|apply2|plan2)
                 [ "$SUITE" != simhash_update ] || expected_failed=1
                 ;;
-            cleanup_restore_swap)
+            cleanup_restore_swap|cleanup_single_swap1|cleanup_single_swap2)
                 [ "$SUITE" != simhash_update ] || expected_failed=1
                 ;;
         esac
@@ -216,6 +232,16 @@ for SUITE in tag_deletion attribute_removal in_place_update create_before_destro
         [ "$(grep -c '^attempt$' "$CASE_LOG")" -eq "$expected" ] || fail "did not attempt every test"
         grep -Eq "^Total: [0-9]+ passed, $expected_failed failed$" "$CASE_DIR/output" ||
             fail "missing summary or incorrect failure count"
+        if [ "$FAIL_AT" = injection ]; then
+            failure_lines=$(grep -Ec '^  step1: inject provider source \([^)]+\)[[:space:]]+FAIL$' "$CASE_DIR/output" || true)
+            [ "$failure_lines" -eq "$expected" ] || fail "missing named provider-source injection failures"
+        fi
+        case "$SUITE:$FAIL_AT" in
+            tag_deletion:swap|tag_deletion:copy|create_before_destroy:swap|create_before_destroy:copy)
+                failure_lines=$(grep -Ec '^  step2: swap config[[:space:]]+FAIL$' "$CASE_DIR/output" || true)
+                [ "$failure_lines" -eq "$expected" ] || fail "missing named step2 config swap failures"
+                ;;
+        esac
 
         expected_destroy=$destroy_attempts
         expected_release=$expected
@@ -225,7 +251,7 @@ for SUITE in tag_deletion attribute_removal in_place_update create_before_destro
                 case "$SUITE" in tag_deletion|create_before_destroy) expected_destroy=0 ;; esac
                 ;;
             cleanup|cleanup_copy|cleanup_swap) expected_release=0 ;;
-            cleanup_restore_swap)
+            cleanup_restore_swap|cleanup_single_swap1|cleanup_single_swap2)
                 expected_release=0
                 [ "$SUITE" != simhash_update ] || expected_release=1
                 ;;
@@ -244,6 +270,16 @@ for SUITE in tag_deletion attribute_removal in_place_update create_before_destro
             [ "$(grep -c '^cleanup_swap_success$' "$CASE_LOG")" -eq "$((restore_attempts * 3))" ] ||
                 fail "step2 swaps or cleanup retries failed unexpectedly"
         fi
+        case "$FAIL_AT" in
+            cleanup_single_swap1|cleanup_single_swap2)
+                for swap_index in 1 2; do
+                    swap_result=success
+                    [ "$FAIL_AT" != "cleanup_single_swap$swap_index" ] || swap_result=failure
+                    [ "$(grep -c "^single_swap_$swap_result:$swap_index$" "$CASE_LOG" || true)" -eq 1 ] ||
+                        fail "single-step cleanup did not isolate swap $swap_index ($swap_result)"
+                done
+                ;;
+        esac
         if find "$CASE_DIR" -type d -name 'injected-*' | grep -q .; then
             fail "temporary provider injection directory leaked"
         fi
@@ -252,11 +288,31 @@ for SUITE in tag_deletion attribute_removal in_place_update create_before_destro
 done
 
 # The OIDC suite uses the same real top-level calls and counters.
-# Replace its AWS/OpenSSL assertions with named stubs, leaving step wrappers,
-# fixture installation, plans, cleanup, summaries, and exit decisions intact.
+# Keep the real ACM list assertion to exercise polling from the main flow.
+# Stub the other AWS/OpenSSL dependencies, leaving step wrappers, fixture
+# installation, plans, cleanup, summaries, and exit decisions intact.
 cat >> "$TEST_TMP/acceptance-tests/shared/_helpers.sh" <<'STUB'
-aws() { echo "Unexpected AWS CLI invocation: $*" >&2; return 64; }
-sleep() { :; }
+aws() {
+    case "$*" in
+        'acm list-certificates '*)
+            echo acm_list >> "$CASE_LOG"
+            local index=0
+            [ ! -f "$CASE_DIR/acm-list-index" ] || index=$(<"$CASE_DIR/acm-list-index")
+            index=$((index + 1))
+            echo "$index" > "$CASE_DIR/acm-list-index"
+            if [ "$FAIL_AT" = certificate_delayed ] && [ "$index" -le 3 ]; then
+                printf '{"CertificateSummaryList":[{"CertificateArn":"%s"}]}\n' "$CERTIFICATE_ARN"
+            else
+                echo '{"CertificateSummaryList":[]}'
+            fi
+            ;;
+        *) echo "Unexpected AWS CLI invocation: $*" >&2; return 64 ;;
+    esac
+}
+sleep() {
+    [ "$1" = 5 ] || return 64
+    echo sleep >> "$CASE_LOG"
+}
 stub_dependency() {
     local name="$1"
     shift
@@ -277,7 +333,7 @@ if [ -z "$SUITE_FILTER" ] || [[ "$SUITE" == *"$SUITE_FILTER"* ]]; then
     runner_dir="$TEST_TMP/acceptance-tests/$SUITE"
     mkdir -p "$runner_dir"
     cp "$SCRIPT_DIR/../$SUITE/"*.crn "$runner_dir/"
-    overrides="with_account_creds generate_certificate import_certificate assert_updated_listener assert_listener_gone assert_load_balancer_gone assert_target_group_gone assert_certificate_gone delete_certificate_with_retries plan_ssl_policy_update"
+    overrides="with_account_creds generate_certificate import_certificate assert_updated_listener assert_listener_gone assert_load_balancer_gone assert_target_group_gone delete_certificate_with_retries plan_ssl_policy_update"
     # Preserve literal profile expansions when replacing authentication checks.
     # shellcheck disable=SC2016
     awk -v overrides="$overrides" '
@@ -301,7 +357,7 @@ if [ -z "$SUITE_FILTER" ] || [[ "$SUITE" == *"$SUITE_FILTER"* ]]; then
         -e 's/${AWS_PROFILE:-}/${AWS_PROFILE:-stub}/g' \
         -e 's/with AWS_PROFILE=\$AWS_PROFILE/with stubbed credentials/g' > "$runner_dir/run.sh"
 
-    scenarios="none registration init apply plan release injection swap destroy plan_ssl_policy_update assert_updated_listener generate_certificate import_certificate"
+    scenarios="none registration init apply plan release injection swap destroy plan_ssl_policy_update assert_updated_listener generate_certificate import_certificate certificate_delayed"
     for FAIL_AT in $scenarios; do
         [ -z "$SCENARIO_FILTER" ] || [ "$FAIL_AT" = "$SCENARIO_FILTER" ] || continue
         export FAIL_AT
@@ -314,7 +370,7 @@ if [ -z "$SUITE_FILTER" ] || [[ "$SUITE" == *"$SUITE_FILTER"* ]]; then
         expected_applies=2
         expected_destroy=1
         case "$FAIL_AT" in
-            none) expected_failed=0 ;;
+            none|certificate_delayed) expected_failed=0 ;;
             injection|registration|generate_certificate|import_certificate)
                 expected_plans=0; expected_applies=0; expected_destroy=0 ;;
             apply) expected_failed=$expected_applies ;;
@@ -328,6 +384,18 @@ if [ -z "$SUITE_FILTER" ] || [[ "$SUITE" == *"$SUITE_FILTER"* ]]; then
         [ "$status" -eq "$expected_status" ] || fail "expected exit $expected_status, got $status"
         grep -Eq "^(Total|Results): [0-9]+ passed, $expected_failed failed$" "$CASE_DIR/output" ||
             fail "missing summary or incorrect failure count"
+        if [ "$FAIL_AT" = injection ]; then
+            grep -Eq '^  step1: inject provider source[[:space:]]+FAIL$' "$CASE_DIR/output" ||
+                fail "missing named provider-source injection failure"
+        fi
+        if [ "$FAIL_AT" = certificate_delayed ]; then
+            grep -Eq '^  assert: certificate is gone[[:space:]]+OK$' "$CASE_DIR/output" ||
+                fail "main-flow certificate assertion did not tolerate ACM list delay"
+            [ "$(grep -c '^acm_list$' "$CASE_LOG" || true)" -eq 4 ] ||
+                fail "main-flow certificate assertion did not poll until ACM stopped listing the certificate"
+            [ "$(grep -c '^sleep$' "$CASE_LOG" || true)" -eq 3 ] ||
+                fail "main-flow certificate assertion did not wait between ACM checks"
+        fi
         for command_name in plan apply destroy; do
             case "$command_name" in
                 plan) expected_commands=$expected_plans ;;

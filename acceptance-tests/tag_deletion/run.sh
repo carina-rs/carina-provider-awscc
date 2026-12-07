@@ -171,6 +171,7 @@ run_test() {
     local work_dir
     local injected_dir
     if ! inject_provider_source "$step1" injected_dir; then
+        printf "  %-55s %s\n" "step1: inject provider source ($test_name)" "FAIL"
         TOTAL_FAILED=$((TOTAL_FAILED + 1))
         return 1
     fi
@@ -211,6 +212,7 @@ run_test() {
 
     # Swap in step2 config (providers are the same, lock already present)
     if ! swap_crn "$step2" "$work_dir"; then
+        printf "  %-55s %s\n" "step2: swap config" "FAIL"
         TOTAL_FAILED=$((TOTAL_FAILED + 1))
         cleanup_registered_work_dir "$work_dir" destroy_work_dir || true
         return 1

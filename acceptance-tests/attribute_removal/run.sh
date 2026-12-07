@@ -178,6 +178,7 @@ run_test() {
     local work_dir
     local injected_dir
     if ! inject_provider_source "$step1" injected_dir; then
+        printf "  %-55s %s\n" "step1: inject provider source ($test_name)" "FAIL"
         TOTAL_FAILED=$((TOTAL_FAILED + 1))
         return 1
     fi
