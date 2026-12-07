@@ -1,0 +1,346 @@
+#!/bin/bash
+# Exercise the real multi-step runner control flow with stubbed dependencies.
+# No AWS profile, AWS CLI, cargo, or real carina invocation is needed.
+# Optional arguments: suite substring, exact failure scenario.
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SUITE_FILTER="${1:-}"
+SCENARIO_FILTER="${2:-}"
+TEST_TMP="$(mktemp -d)"
+trap 'rm -rf "$TEST_TMP"' EXIT
+export TEST_TMP
+mkdir -p "$TEST_TMP/acceptance-tests/shared"
+
+cat > "$TEST_TMP/acceptance-tests/shared/_helpers.sh" <<'STUB'
+CARINA_BIN="$TEST_TMP/carina-stub"
+ACTIVE_WORK_DIR=""
+INJECTION_INDEX=0
+REGISTRATION_INDEX=0
+
+in_cleanup() {
+    case " ${FUNCNAME[*]} " in
+        *" destroy_work_dir "*|*" cleanup_single "*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+inject_provider_source() {
+    if [ -z "$ACTIVE_WORK_DIR" ]; then
+        echo attempt >> "$CASE_LOG"
+    fi
+    if [ "$FAIL_AT" = injection ] ||
+       { [ "$FAIL_AT" = swap ] && [ -n "$ACTIVE_WORK_DIR" ]; }; then
+        return 1
+    fi
+    INJECTION_INDEX=$((INJECTION_INDEX + 1))
+    local generated_dir="$CASE_DIR/injected-$INJECTION_INDEX"
+    mkdir -p "$generated_dir"
+    printf '%s\n' "$1" > "$generated_dir/main.crn"
+    printf -v "$2" '%s' "$generated_dir"
+}
+
+register_acceptance_work_dir() {
+    [ "$FAIL_AT" != registration ] || return 1
+    REGISTRATION_INDEX=$((REGISTRATION_INDEX + 1))
+    local registered_dir="$CASE_DIR/work-$REGISTRATION_INDEX"
+    mkdir -p "$registered_dir"
+    command cp "$2" "$registered_dir/main.crn"
+    printf -v "$3" '%s' "$registered_dir"
+}
+
+prepare_work_dir() {
+    if in_cleanup; then
+        [ "$FAIL_AT" != cleanup_swap ] || return 1
+        if [ "$FAIL_AT" = cleanup_restore_swap ] &&
+           [[ " ${FUNCNAME[*]} " == *" destroy_work_dir "* ]]; then
+            local index=0
+            [ ! -f "$1/cleanup-swap-index" ] || index=$(<"$1/cleanup-swap-index")
+            index=$((index + 1))
+            echo "$index" > "$1/cleanup-swap-index"
+            if [ "$index" -eq 2 ]; then
+                echo restore_swap_failure >> "$CASE_LOG"
+                return 1
+            fi
+            echo cleanup_swap_success >> "$CASE_LOG"
+        fi
+        return 0
+    fi
+    if [ "$FAIL_AT" = swap ] && [ -f "$1/initialized" ]; then
+        return 1
+    fi
+    if [ ! -f "$1/initialized" ]; then
+        "$CARINA_BIN" init || return 1
+        touch "$1/initialized"
+    fi
+}
+
+carina_state_identifiers() {
+    local index=0
+    [ ! -f "$1/identifier-index" ] || index=$(<"$1/identifier-index")
+    index=$((index + 1))
+    echo "$index" > "$1/identifier-index"
+    [ "$FAIL_AT" != "ids$index" ] || return 1
+    if [ "$SUITE" = create_before_destroy ]; then
+        [ "$FAIL_AT" != identifiers ] || index=1
+        echo "stub-id-$index"
+    elif [ "$FAIL_AT" = identifiers ]; then
+        echo "stub-id-$index"
+    else
+        echo stub-id
+    fi
+}
+
+carina_state_json() {
+    [ "$FAIL_AT" != state ] || return 1
+    echo '{"resources":[{"resource_type":"ec2.Vpc","current":{"attributes":{"cidr_block":"10.201.0.0/16"}}}]}'
+}
+
+release_acceptance_work_dir() {
+    echo release >> "$CASE_LOG"
+    [ "$FAIL_AT" != release ] || return 1
+    rm -rf "$1"
+}
+
+cp() {
+    if in_cleanup; then
+        [ "$FAIL_AT" != cleanup_copy ] || return 1
+    else
+        [ "$FAIL_AT" != copy ] || return 1
+    fi
+    command cp "$@"
+}
+STUB
+
+# Keep the actual shared cleanup and identifier-failure handling in the test.
+awk '
+    /^(cleanup_registered_work_dir|handle_identifier_read_failure)\(\) \{/ { copying = 1 }
+    copying { print }
+    copying && /^\}/ { copying = 0 }
+' "$SCRIPT_DIR/../shared/_helpers.sh" >> "$TEST_TMP/acceptance-tests/shared/_helpers.sh"
+
+cat > "$TEST_TMP/carina-stub" <<'STUB'
+#!/bin/bash
+echo "$1" >> "$CASE_LOG"
+case "$1" in
+    init) [ "$FAIL_AT" != init ] ;;
+    apply|plan)
+        command_name="$1"
+        index=0
+        [ ! -f ".$command_name-index" ] || index=$(<".$command_name-index")
+        index=$((index + 1))
+        echo "$index" > ".$command_name-index"
+        [ "$FAIL_AT" != "$command_name" ] || exit 1
+        [ "$FAIL_AT" != "$command_name$index" ] || exit 1
+        if [ "$command_name" = plan ] && [ "$SUITE" = create_before_destroy ] && [ "$index" -eq 2 ]; then
+            [ "$FAIL_AT" != replace ] || exit 1
+            [ "$FAIL_AT" = replace_marker ] || echo '1 to replace; must be replaced'
+            exit 2
+        fi
+        [ "$command_name" != plan ] || [ "$FAIL_AT" != plan_changes ] || exit 2
+        ;;
+    destroy) [ "$FAIL_AT" != cleanup ] && [ "$FAIL_AT" != destroy ] ;;
+    *) echo "Unexpected carina command: $*" >&2; exit 64 ;;
+esac
+STUB
+chmod +x "$TEST_TMP/carina-stub"
+
+fail() {
+    echo "FAIL: $SUITE ($FAIL_AT): $*" >&2
+    cat "$CASE_DIR/output" >&2
+    exit 1
+}
+
+for SUITE in tag_deletion attribute_removal in_place_update create_before_destroy simhash_update; do
+    [ -z "$SUITE_FILTER" ] || [[ "$SUITE" == *"$SUITE_FILTER"* ]] || continue
+    export SUITE
+    runner_dir="$TEST_TMP/acceptance-tests/$SUITE"
+    mkdir -p "$runner_dir"
+    cp "$SCRIPT_DIR/../$SUITE/"*.crn "$runner_dir/"
+    # Replace only authentication in the copy; retain the runner's functions,
+    # top-level calls, errexit setting, summary, and exit status.
+    # shellcheck disable=SC2016
+    awk '
+        /^with_account_creds\(\) \{$/ {
+            print "with_account_creds() { \"$@\"; }"
+            skipping = 1
+            next
+        }
+        skipping && /^\}/ { skipping = 0; next }
+        !skipping { print }
+    ' "$SCRIPT_DIR/../$SUITE/run.sh" > "$runner_dir/run.sh"
+    case "$SUITE" in
+        tag_deletion) expected=8; destroy_attempts=16 ;;
+        attribute_removal) expected=3; destroy_attempts=12 ;;
+        in_place_update) expected=20; destroy_attempts=80 ;;
+        create_before_destroy) expected=3; destroy_attempts=6 ;;
+        simhash_update) expected=2; destroy_attempts=6 ;;
+    esac
+    scenarios="none injection registration init apply apply2 plan plan_changes copy swap cleanup release"
+    case "$SUITE" in
+        attribute_removal|in_place_update|simhash_update) scenarios="$scenarios cleanup_copy cleanup_swap cleanup_restore_swap" ;;
+    esac
+    case "$SUITE" in
+        in_place_update|create_before_destroy|simhash_update) scenarios="$scenarios ids1 ids2 identifiers" ;;
+    esac
+    if [ "$SUITE" = create_before_destroy ]; then
+        scenarios="$scenarios replace replace_marker state plan3"
+    else
+        scenarios="$scenarios plan2"
+    fi
+
+    for FAIL_AT in $scenarios; do
+        [ -z "$SCENARIO_FILTER" ] || [ "$FAIL_AT" = "$SCENARIO_FILTER" ] || continue
+        export FAIL_AT
+        export CASE_DIR="$TEST_TMP/$SUITE-$FAIL_AT"
+        export CASE_LOG="$CASE_DIR/commands"
+        mkdir -p "$CASE_DIR"
+        : > "$CASE_LOG"
+        expected_failed=$expected
+        case "$FAIL_AT" in
+            none) expected_failed=0 ;;
+            state) expected_failed=1 ;;
+            ids1|ids2|identifiers|apply2|plan2)
+                [ "$SUITE" != simhash_update ] || expected_failed=1
+                ;;
+            cleanup_restore_swap)
+                [ "$SUITE" != simhash_update ] || expected_failed=1
+                ;;
+        esac
+        status=0
+        bash "$runner_dir/run.sh" > "$CASE_DIR/output" 2>&1 || status=$?
+        expected_status=1
+        [ "$expected_failed" -ne 0 ] || expected_status=0
+        [ "$status" -eq "$expected_status" ] || fail "expected exit $expected_status, got $status"
+        [ "$(grep -c '^attempt$' "$CASE_LOG")" -eq "$expected" ] || fail "did not attempt every test"
+        grep -Eq "^Total: [0-9]+ passed, $expected_failed failed$" "$CASE_DIR/output" ||
+            fail "missing summary or incorrect failure count"
+
+        expected_destroy=$destroy_attempts
+        expected_release=$expected
+        case "$FAIL_AT" in
+            injection|registration) expected_destroy=0; expected_release=0 ;;
+            init)
+                case "$SUITE" in tag_deletion|create_before_destroy) expected_destroy=0 ;; esac
+                ;;
+            cleanup|cleanup_copy|cleanup_swap) expected_release=0 ;;
+            cleanup_restore_swap)
+                expected_release=0
+                [ "$SUITE" != simhash_update ] || expected_release=1
+                ;;
+        esac
+        actual_destroy=$(grep -c '^destroy$' "$CASE_LOG" || true)
+        actual_release=$(grep -c '^release$' "$CASE_LOG" || true)
+        [ "$actual_destroy" -eq "$expected_destroy" ] ||
+            fail "expected $expected_destroy cleanup attempts, got $actual_destroy"
+        [ "$actual_release" -eq "$expected_release" ] ||
+            fail "expected $expected_release registry releases, got $actual_release"
+        if [ "$FAIL_AT" = cleanup_restore_swap ]; then
+            restore_attempts=$expected
+            [ "$SUITE" != simhash_update ] || restore_attempts=1
+            [ "$(grep -c '^restore_swap_failure$' "$CASE_LOG")" -eq "$restore_attempts" ] ||
+                fail "did not fail exactly one step1 restore swap per multi-step test"
+            [ "$(grep -c '^cleanup_swap_success$' "$CASE_LOG")" -eq "$((restore_attempts * 3))" ] ||
+                fail "step2 swaps or cleanup retries failed unexpectedly"
+        fi
+        if find "$CASE_DIR" -type d -name 'injected-*' | grep -q .; then
+            fail "temporary provider injection directory leaked"
+        fi
+        echo "PASS: $SUITE counts $FAIL_AT failures, attempts every test, and cleans up"
+    done
+done
+
+# The OIDC suite uses the same real top-level calls and counters.
+# Replace its AWS/OpenSSL assertions with named stubs, leaving step wrappers,
+# fixture installation, plans, cleanup, summaries, and exit decisions intact.
+cat >> "$TEST_TMP/acceptance-tests/shared/_helpers.sh" <<'STUB'
+aws() { echo "Unexpected AWS CLI invocation: $*" >&2; return 64; }
+sleep() { :; }
+stub_dependency() {
+    local name="$1"
+    shift
+    echo "$name" >> "$CASE_LOG"
+    [ "$FAIL_AT" != "$name" ] || return 1
+    case "$name" in
+        import_certificate)
+            echo 'arn:aws:acm:ap-northeast-1:000000000000:certificate/stub' > "$CERT_TEMP_DIR/certificate-arn"
+            ;;
+        assert_updated_listener) echo stub-listener > "$CERT_TEMP_DIR/listener-arn" ;;
+    esac
+}
+STUB
+
+SUITE=elasticloadbalancingv2_listener_oidc
+if [ -z "$SUITE_FILTER" ] || [[ "$SUITE" == *"$SUITE_FILTER"* ]]; then
+    export SUITE
+    runner_dir="$TEST_TMP/acceptance-tests/$SUITE"
+    mkdir -p "$runner_dir"
+    cp "$SCRIPT_DIR/../$SUITE/"*.crn "$runner_dir/"
+    overrides="with_account_creds generate_certificate import_certificate assert_updated_listener assert_listener_gone assert_load_balancer_gone assert_target_group_gone assert_certificate_gone delete_certificate_with_retries plan_ssl_policy_update"
+    # Preserve literal profile expansions when replacing authentication checks.
+    # shellcheck disable=SC2016
+    awk -v overrides="$overrides" '
+        BEGIN {
+            count = split(overrides, names, " ")
+            for (i = 1; i <= count; i++) replace[names[i]] = 1
+        }
+        /^[a-z_]+\(\) \{/ {
+            name = $1
+            sub(/\(\)$/, "", name)
+            if (name in replace) {
+                if (name == "with_account_creds") print name "() { \"$@\"; }"
+                else print name "() { stub_dependency " name " \"$@\"; }"
+                skipping = 1
+                next
+            }
+        }
+        skipping && /^\}/ { skipping = 0; next }
+        !skipping { print }
+    ' "$SCRIPT_DIR/../$SUITE/run.sh" | sed \
+        -e 's/${AWS_PROFILE:-}/${AWS_PROFILE:-stub}/g' \
+        -e 's/with AWS_PROFILE=\$AWS_PROFILE/with stubbed credentials/g' > "$runner_dir/run.sh"
+
+    scenarios="none registration init apply plan release injection swap destroy plan_ssl_policy_update assert_updated_listener generate_certificate import_certificate"
+    for FAIL_AT in $scenarios; do
+        [ -z "$SCENARIO_FILTER" ] || [ "$FAIL_AT" = "$SCENARIO_FILTER" ] || continue
+        export FAIL_AT
+        export CASE_DIR="$TEST_TMP/$SUITE-$FAIL_AT"
+        export CASE_LOG="$CASE_DIR/commands"
+        mkdir -p "$CASE_DIR"
+        : > "$CASE_LOG"
+        expected_failed=1
+        expected_plans=2
+        expected_applies=2
+        expected_destroy=1
+        case "$FAIL_AT" in
+            none) expected_failed=0 ;;
+            injection|registration|generate_certificate|import_certificate)
+                expected_plans=0; expected_applies=0; expected_destroy=0 ;;
+            apply) expected_failed=$expected_applies ;;
+            plan) expected_failed=$expected_plans ;;
+            destroy) expected_destroy=3 ;;
+        esac
+        status=0
+        bash "$runner_dir/run.sh" > "$CASE_DIR/output" 2>&1 || status=$?
+        expected_status=1
+        [ "$expected_failed" -ne 0 ] || expected_status=0
+        [ "$status" -eq "$expected_status" ] || fail "expected exit $expected_status, got $status"
+        grep -Eq "^(Total|Results): [0-9]+ passed, $expected_failed failed$" "$CASE_DIR/output" ||
+            fail "missing summary or incorrect failure count"
+        for command_name in plan apply destroy; do
+            case "$command_name" in
+                plan) expected_commands=$expected_plans ;;
+                apply) expected_commands=$expected_applies ;;
+                destroy) expected_commands=$expected_destroy ;;
+            esac
+            actual_commands=$(grep -c "^$command_name$" "$CASE_LOG" || true)
+            [ "$actual_commands" -eq "$expected_commands" ] ||
+                fail "expected $expected_commands $command_name attempts, got $actual_commands"
+        done
+        if find "$CASE_DIR" -type d -name 'injected-*' | grep -q .; then
+            fail "temporary provider injection directory leaked"
+        fi
+        echo "PASS: $SUITE counts $FAIL_AT failures and completes later checks and cleanup"
+    done
+fi

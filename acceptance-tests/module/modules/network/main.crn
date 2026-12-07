@@ -27,6 +27,6 @@ let subnet = awscc.ec2.Subnet {
 }
 
 attributes {
-  vpc_id   : awscc.ec2.Vpc = vpc.vpc_id
-  subnet_id: awscc.ec2.Subnet = subnet.subnet_id
+  vpc_id   : awscc.ec2.Vpc.Id    = vpc.vpc_id
+  subnet_id: awscc.ec2.Subnet.Id = subnet.subnet_id
 }

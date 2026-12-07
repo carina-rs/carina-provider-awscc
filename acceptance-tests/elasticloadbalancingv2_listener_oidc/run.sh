@@ -262,6 +262,23 @@ assert_certificate_gone() {
     ' <<< "$resources" >/dev/null
 }
 
+assert_certificate_gone_with_retries() {
+    local attempt
+    local output=""
+
+    for attempt in $(seq 1 12); do
+        if output=$(assert_certificate_gone 2>&1); then
+            return 0
+        fi
+        if [ "$attempt" -lt 12 ]; then
+            sleep 5
+        fi
+    done
+
+    echo "Unable to verify ACM certificate $CERTIFICATE_ARN is gone after 12 attempts: ${output:-certificate is still listed by ACM}" >&2
+    return 1
+}
+
 delete_certificate_with_retries() {
     local attempt
     local output=""
@@ -305,7 +322,7 @@ cleanup() {
         if ! delete_certificate_with_retries; then
             exit_status=1
         fi
-        if ! assert_certificate_gone; then
+        if ! assert_certificate_gone_with_retries; then
             echo "  ERROR: imported ACM certificate still exists or could not be verified" >&2
             exit_status=1
         fi
@@ -318,6 +335,14 @@ cleanup() {
         rm -rf "$CERT_TEMP_DIR"
     fi
 
+    if [ "$exit_status" -ne 0 ] && [ "$TOTAL_FAILED" -eq 0 ]; then
+        TOTAL_FAILED=$((TOTAL_FAILED + 1))
+    fi
+    echo ""
+    echo "Results: $TOTAL_PASSED passed, $TOTAL_FAILED failed"
+    if [ "$TOTAL_FAILED" -gt 0 ]; then
+        exit_status=1
+    fi
     exit "$exit_status"
 }
 trap cleanup EXIT
@@ -341,12 +366,19 @@ if ! load_certificate_arn; then
     exit 1
 fi
 
-inject_provider_source "$SCRIPT_DIR/step1.crn" INJECTED_DIR || exit 1
+if ! inject_provider_source "$SCRIPT_DIR/step1.crn" INJECTED_DIR; then
+    TOTAL_FAILED=$((TOTAL_FAILED + 1))
+    exit 1
+fi
 REGISTERED_CONFIG="$CERT_TEMP_DIR/registered-main.crn"
 sed "s|$CERTIFICATE_PLACEHOLDER|$CERTIFICATE_ARN|g" \
     "$INJECTED_DIR/main.crn" > "$REGISTERED_CONFIG"
-register_acceptance_work_dir \
-    "elasticloadbalancingv2_listener_oidc" "$REGISTERED_CONFIG" WORK_DIR
+if ! register_acceptance_work_dir \
+    "elasticloadbalancingv2_listener_oidc" "$REGISTERED_CONFIG" WORK_DIR; then
+    rm -rf "$INJECTED_DIR"
+    TOTAL_FAILED=$((TOTAL_FAILED + 1))
+    exit 1
+fi
 rm -rf "$INJECTED_DIR"
 rm -f "$REGISTERED_CONFIG"
 ACTIVE_WORK_DIR="$WORK_DIR"
@@ -355,7 +387,7 @@ record_step "init" "$CARINA_BIN" init "$WORK_DIR"
 record_step "step1: apply HTTPS OIDC listener" apply_listener
 plan_verify "$WORK_DIR"
 
-install_config "$SCRIPT_DIR/step2.crn"
+record_step "step2: install updated fixture" install_config "$SCRIPT_DIR/step2.crn"
 record_step "step2: plan in-place ssl_policy update" plan_ssl_policy_update
 record_step "step2: apply ssl_policy update" apply_listener
 plan_verify "$WORK_DIR"
@@ -374,7 +406,7 @@ record_step "assert: target group is gone" assert_target_group_gone
 target_group_gone_succeeded="$LAST_STEP_SUCCEEDED"
 record_step "delete imported ACM certificate" delete_certificate_with_retries
 certificate_delete_succeeded="$LAST_STEP_SUCCEEDED"
-record_step "assert: certificate is gone" assert_certificate_gone
+record_step "assert: certificate is gone" assert_certificate_gone_with_retries
 certificate_gone_succeeded="$LAST_STEP_SUCCEEDED"
 
 if [ "$certificate_gone_succeeded" -eq 1 ]; then
@@ -393,10 +425,4 @@ if [ "$destroy_succeeded" -eq 1 ] \
     ACTIVE_WORK_DIR=""
     rm -rf "$CERT_TEMP_DIR"
     CERT_TEMP_DIR=""
-fi
-
-echo ""
-echo "Results: $TOTAL_PASSED passed, $TOTAL_FAILED failed"
-if [ "$TOTAL_FAILED" -gt 0 ]; then
-    exit 1
 fi

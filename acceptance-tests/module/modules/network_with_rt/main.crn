@@ -26,6 +26,6 @@ let rt = awscc.ec2.RouteTable {
 }
 
 attributes {
-  vpc_id        : awscc.ec2.Vpc = net.vpc_id
-  route_table_id: awscc.ec2.RouteTable = rt.route_table_id
+  vpc_id        : awscc.ec2.Vpc.Id        = net.vpc_id
+  route_table_id: awscc.ec2.RouteTable.Id = rt.route_table_id
 }
