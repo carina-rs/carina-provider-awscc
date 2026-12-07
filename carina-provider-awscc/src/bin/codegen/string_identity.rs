@@ -180,6 +180,13 @@ pub(super) fn core_constructor(identity: StringIdentity) -> Option<&'static str>
     }
 }
 
+pub(super) fn is_open_enum(identity: StringIdentity) -> bool {
+    matches!(
+        identity.declaration().raw_shape(),
+        carina_core::schema::RawShape::Enum { values: None, .. }
+    )
+}
+
 pub(super) fn emit(identity: Option<StringIdentity>, constraints: &StringConstraints) -> String {
     emit_type(identity, constraints).rust
 }
@@ -207,11 +214,7 @@ pub(super) fn emit_type(
         );
     };
     let name = format!("crate::schemas::string_identity::StringIdentity::{identity:?}");
-    let declaration = identity.declaration();
-    if matches!(
-        declaration.raw_shape(),
-        carina_core::schema::RawShape::Enum { values: None, .. }
-    ) {
+    if is_open_enum(identity) {
         // Core schema admission rejects member constraints in enum bases,
         // matching carina-aws-types::try_with_member_identity's open-enum rule.
         // All current Region and ZoneName slots have no member constraints.
@@ -219,7 +222,7 @@ pub(super) fn emit_type(
             !constraints.has_local_constraints(),
             "open enum member constraints are not transportable: {identity:?}"
         );
-        return EmittedType::new(format!("{name}.declaration()"), declaration);
+        return EmittedType::new(format!("{name}.declaration()"), identity.declaration());
     }
     EmittedType::new(
         format!(
