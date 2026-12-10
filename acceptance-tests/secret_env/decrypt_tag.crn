@@ -4,7 +4,9 @@ provider awscc {
 
 # KMS-encrypted value (encrypted with alias/carina-test key in carina-test-000 account)
 # Plaintext: "decrypt-test-value"
-let encrypted = 'AQICAHiUU4BhXxV/24kFblvFgRinfx00Rva9nBXHESKU/n2W1QHeJgFItWvJdpm6QXmCH3s7AAAAajBoBgkqhkiG9w0BBwagWzBZAgEAMFQGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMdsKc/QPUdhV6Uy4dAgEQgCeZSRW3iwDwiszbvKUyTpsZRQZdGQzY9M94i6ZO70MQdiy8wEi+DEs='
+# Regenerate: printf %s 'decrypt-test-value' > pt; aws kms encrypt --key-id alias/carina-test --plaintext fileb://pt --query CiphertextBlob --output text
+# (AWS CLI v2 reads a bare --plaintext as base64, so pass the bytes with fileb://.)
+let encrypted = 'AQICAHiUU4BhXxV/24kFblvFgRinfx00Rva9nBXHESKU/n2W1QFSYVFNC4lPuNdbJrNwaTbRAAAAcDBuBgkqhkiG9w0BBwagYTBfAgEAMFoGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMDYoPn6BLHI+CfuseAgEQgC0hL4HzOa4rkRySkWMWVGQm0HOGsCNRmP1MwGG9TDJ7wSnL8UDs66O61eN5Cr8='
 
 awscc.ec2.Vpc {
   cidr_block = '10.0.0.0/16'
