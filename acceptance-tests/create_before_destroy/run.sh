@@ -10,7 +10,7 @@
 #   `aws sso login --profile <profile>`.
 #
 # Tests:
-#   iam_role                      - Replacement with temporary name (name_attribute + other create-only)
+#   iam_role                      - Replacement with a fresh role_name_prefix name
 #   ec2_vpc                       - Replacement succeeds for name-free Coexisting resource
 #   ec2_transit_gateway_attachment - Replacement succeeds for Coexisting TGW/VPC pair change
 #
@@ -160,6 +160,51 @@ run_plan_expect_replace() {
     echo "OK"
     TOTAL_PASSED=$((TOTAL_PASSED + 1))
     return 0
+}
+
+# Assert exactly one role has a prefix-generated name and save it for comparison.
+# Args: work_dir description result_variable [previous_name]
+assert_iam_role_state() {
+    local work_dir="$1"
+    local description="$2"
+    local result_variable="$3"
+    local previous_name="${4:-}"
+
+    printf "  %-55s " "$description"
+
+    local json
+    if ! json=$(carina_state_json "$work_dir"); then
+        echo "FAIL"
+        echo "  ERROR: carina state show --json failed"
+        TOTAL_FAILED=$((TOTAL_FAILED + 1))
+        return 1
+    fi
+
+    local role_name
+    if ! role_name=$(jq -er --arg previous "$previous_name" '
+        [.resources[] | select(.resource_type == "iam.Role")] as $roles
+        | $roles[0].current.attributes.role_name as $name
+        | if (($roles | length) == 1
+            and ($name | type) == "string"
+            and ($name | test("\\Acarina-acc-test-cbd-role-[0-9a-f]{8}\\z"))
+            and $name != $previous) then
+            $name
+          else
+            error("expected exactly one IAM role with a fresh prefix-generated name")
+          end
+    ' <<< "$json"); then
+        echo "FAIL"
+        echo "  ERROR: expected exactly one IAM role named carina-acc-test-cbd-role- plus 8 lowercase hex chars"
+        if [ -n "$previous_name" ]; then
+            echo "  ERROR: replacement name must differ from step 1: $previous_name"
+        fi
+        TOTAL_FAILED=$((TOTAL_FAILED + 1))
+        return 1
+    fi
+
+    printf -v "$result_variable" '%s' "$role_name"
+    echo "OK"
+    TOTAL_PASSED=$((TOTAL_PASSED + 1))
 }
 
 assert_ec2_vpc_state() {
@@ -336,6 +381,13 @@ run_test() {
         return 1
     fi
 
+    local role_name_after_step1
+    if [ "$test_name" = "iam_role" ] && ! assert_iam_role_state \
+        "$work_dir" "assert: one role with prefix-generated name" role_name_after_step1; then
+        cleanup_registered_work_dir "$work_dir" destroy_work_dir || true
+        return 1
+    fi
+
     # Swap in step2 config (providers are the same, lock already present)
     if ! swap_crn "$step2" "$work_dir"; then
         printf "  %-55s %s\n" "step2: swap config" "FAIL"
@@ -369,6 +421,14 @@ run_test() {
         return 1
     fi
 
+    local role_name_after_step2
+    if [ "$test_name" = "iam_role" ] && ! assert_iam_role_state \
+        "$work_dir" "assert: one role with fresh prefix-generated name" \
+        role_name_after_step2 "$role_name_after_step1"; then
+        cleanup_registered_work_dir "$work_dir" destroy_work_dir || true
+        return 1
+    fi
+
     # Assert final state has only the replacement VPC
     if [ "$test_name" = "ec2_vpc" ] && ! assert_ec2_vpc_state "$work_dir" "assert: one VPC with new CIDR" "10.201.0.0/16"; then
         cleanup_registered_work_dir "$work_dir" destroy_work_dir || true
@@ -395,12 +455,12 @@ echo "create_before_destroy multi-step acceptance tests"
 echo "════════════════════════════════════════"
 echo ""
 
-# Test 1: IAM Role - replacement WITH temporary name
-# name_attribute=role_name, path is another create-only property
+# Test 1: IAM Role - replacement with a fresh name from role_name_prefix
+# path is create-only; an unchanged fixed role_name would be a plan error.
 run_test "iam_role" \
     "$SCRIPT_DIR/iam_role_step1.crn" \
     "$SCRIPT_DIR/iam_role_step2.crn" \
-    "Test 1: IAM Role (temporary name generation, can_rename=false)" || true
+    "Test 1: IAM Role (fresh prefix-generated name on replacement)" || true
 
 # Test 2: EC2 VPC - CBD succeeds for Coexisting name-free replacement
 # ec2.Vpc has no unique-name attribute, but replacements can coexist.
