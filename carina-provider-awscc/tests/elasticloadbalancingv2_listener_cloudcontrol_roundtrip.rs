@@ -258,3 +258,157 @@ async fn listener_create_then_read_round_trips_full_shaped_state() {
         "read-back attributes must exactly match the full shaped ELBv2 listener state"
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn oidc_two_action_listener_read_shape() {
+    use std::collections::BTreeSet;
+
+    let provider = winterbaume_provider().await;
+    let target_group_arn =
+        "arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:targetgroup/registry-tg/def456";
+    // Match acceptance-tests/elasticloadbalancingv2_listener_oidc/step1.crn:
+    // the base resource already supplies HTTPS, port 443, and a certificate.
+    let resource = listener_resource()
+        .with_attribute("ssl_policy", string("ELBSecurityPolicy-TLS13-1-2-2021-06"))
+        .with_attribute(
+            "default_actions",
+            list([
+                map([
+                    ("order", int(1)),
+                    ("type", enum_identifier("authenticate_oidc")),
+                    (
+                        "authenticate_oidc_config",
+                        map([
+                            ("issuer", string("https://issuer.example.com")),
+                            (
+                                "authorization_endpoint",
+                                string("https://issuer.example.com/authorize"),
+                            ),
+                            ("token_endpoint", string("https://issuer.example.com/token")),
+                            (
+                                "user_info_endpoint",
+                                string("https://issuer.example.com/userinfo"),
+                            ),
+                            ("client_id", string("carina-acc-oidc")),
+                            ("client_secret", string("acc-secret-v1")),
+                        ]),
+                    ),
+                ]),
+                map([
+                    ("order", int(2)),
+                    ("type", enum_identifier("forward")),
+                    ("target_group_arn", string(target_group_arn)),
+                ]),
+            ]),
+        );
+    let id = resource.id.clone();
+    let request = common::create_request(resource).await;
+    let created = common::dispatch_create(&provider, &id, request)
+        .await
+        .expect("OIDC listener create through Provider::create should succeed");
+    let created = match created.into_kind() {
+        CreateOutcomeKind::Success { state } => state,
+        CreateOutcomeKind::PartialSuccess { diagnostic, .. } => {
+            panic!("OIDC listener create should be full success, got partial: {diagnostic:?}")
+        }
+    };
+    let read = Provider::read(&provider, &id, created.identifier(), ReadRequest)
+        .await
+        .expect("OIDC listener read through Provider::read should succeed");
+    let read = common::found_state(read);
+    let default_actions = read
+        .attributes()
+        .get("default_actions")
+        .expect("read must contain default_actions");
+    let default_actions =
+        carina_core::value::PersistedValue::encode_provider_value(default_actions, None)
+            .expect("read default_actions must encode as JSON")
+            .decoded_json();
+    println!(
+        "READ_DEFAULT_ACTIONS:\n{}",
+        serde_json::to_string_pretty(&default_actions)
+            .expect("read default_actions must format as pretty JSON")
+    );
+
+    let actions = default_actions
+        .as_array()
+        .expect("read default_actions must be a list");
+    assert_eq!(actions.len(), 2, "read must retain exactly two actions");
+    assert_eq!(actions[0]["order"], 1, "authored order 1 must remain first");
+    assert_eq!(
+        actions[1]["order"], 2,
+        "authored order 2 must remain second"
+    );
+    let oidc_action = actions[0].as_object().expect("OIDC action must be a map");
+    let forward_action = actions[1]
+        .as_object()
+        .expect("forward action must be a map");
+    let oidc_config = oidc_action["authenticate_oidc_config"]
+        .as_object()
+        .expect("authenticate_oidc_config must be a map");
+    assert!(
+        !oidc_config.contains_key("client_secret"),
+        "write-only client_secret must be absent from the read"
+    );
+
+    let added_keys = |object: &serde_json::Map<String, serde_json::Value>, authored: &[&str]| {
+        object
+            .keys()
+            .filter(|key| !authored.contains(&key.as_str()))
+            .cloned()
+            .collect::<BTreeSet<_>>()
+    };
+    // winterbaume 1.0.1 adds no OIDC configuration or action keys. The
+    // forward action gains only forward_config, whose full shape is below.
+    assert_eq!(
+        added_keys(oidc_action, &["order", "type", "authenticate_oidc_config"]),
+        BTreeSet::new(),
+        "OIDC action must have exactly no server-filled keys"
+    );
+    assert_eq!(
+        added_keys(
+            oidc_config,
+            &[
+                "issuer",
+                "authorization_endpoint",
+                "token_endpoint",
+                "user_info_endpoint",
+                "client_id",
+                "client_secret",
+            ],
+        ),
+        BTreeSet::new(),
+        "authenticate_oidc_config must have exactly no server-filled keys"
+    );
+    assert_eq!(
+        added_keys(forward_action, &["order", "type", "target_group_arn"]),
+        BTreeSet::from(["forward_config".to_string()]),
+        "forward action must gain exactly forward_config"
+    );
+    assert_eq!(
+        default_actions,
+        serde_json::json!([
+            {
+                "order": 1,
+                "type": "authenticate-oidc",
+                "authenticate_oidc_config": {
+                    "issuer": "https://issuer.example.com",
+                    "authorization_endpoint": "https://issuer.example.com/authorize",
+                    "token_endpoint": "https://issuer.example.com/token",
+                    "user_info_endpoint": "https://issuer.example.com/userinfo",
+                    "client_id": "carina-acc-oidc"
+                }
+            },
+            {
+                "order": 2,
+                "type": "forward",
+                "target_group_arn": target_group_arn,
+                "forward_config": {
+                    "target_group_stickiness_config": { "enabled": false },
+                    "target_groups": [{ "target_group_arn": target_group_arn, "weight": 1 }]
+                }
+            }
+        ]),
+        "read default_actions must exactly match the mock's shaped state"
+    );
+}
