@@ -5,7 +5,7 @@
 # create-only attributes, so changing cidr_block would route the diff to
 # independent Create+Delete instead of replacement and never exercise the
 # replacement path. ec2.Vpc is declared Coexisting per carina-rs/carina#3667;
-# replacement coexists, so no temporary name is needed.
+# old and new VPCs can coexist during replacement.
 
 provider awscc {
   region = awscc.Region.ap_northeast_1

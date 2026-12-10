@@ -107,6 +107,32 @@ carina_state_identifiers() {
 
 carina_state_json() {
     [ "$FAIL_AT" != state ] || return 1
+    if [ "$SUITE" = create_before_destroy ] && [[ "$(<"$1/main.crn")" == *iam_role_step* ]]; then
+        local index
+        local name
+        local json
+        index=$(<"$1/.apply-index")
+        printf -v name 'carina-acc-test-cbd-role-%08x' "$index"
+        case "$FAIL_AT" in
+            role_name_unchanged) name=carina-acc-test-cbd-role-00000001 ;;
+            role_name_short) name=carina-acc-test-cbd-role-0123456 ;;
+            role_name_long) name=carina-acc-test-cbd-role-012345678 ;;
+            role_name_nonhex) name=carina-acc-test-cbd-role-0123456g ;;
+            role_name_uppercase) name=carina-acc-test-cbd-role-0123456A ;;
+            role_name_leading) name=xcarina-acc-test-cbd-role-01234567 ;;
+            role_name_trailing) name=carina-acc-test-cbd-role-01234567x ;;
+            role_name_newline) name=$'carina-acc-test-cbd-role-01234567\n' ;;
+        esac
+        json=$(jq -n --arg name "$name" \
+            '{resources: [{resource_type: "iam.Role", current: {attributes: {role_name: $name}}}]}')
+        case "$FAIL_AT" in
+            role_name_missing) jq 'del(.resources[0].current.attributes.role_name)' <<< "$json" ;;
+            role_name_duplicate) jq '.resources += .resources' <<< "$json" ;;
+            role_name_absent) echo '{"resources":[]}' ;;
+            *) echo "$json" ;;
+        esac
+        return
+    fi
     echo '{"resources":[{"resource_type":"ec2.Vpc","current":{"attributes":{"cidr_block":"10.201.0.0/16"}}}]}'
 }
 
@@ -202,6 +228,7 @@ for SUITE in tag_deletion attribute_removal in_place_update create_before_destro
     esac
     if [ "$SUITE" = create_before_destroy ]; then
         scenarios="$scenarios replace replace_marker state plan3"
+        scenarios="$scenarios role_name_unchanged role_name_short role_name_long role_name_nonhex role_name_uppercase role_name_leading role_name_trailing role_name_newline role_name_missing role_name_duplicate role_name_absent"
     else
         scenarios="$scenarios plan2"
     fi
@@ -216,7 +243,8 @@ for SUITE in tag_deletion attribute_removal in_place_update create_before_destro
         expected_failed=$expected
         case "$FAIL_AT" in
             none) expected_failed=0 ;;
-            state) expected_failed=1 ;;
+            state) expected_failed=2 ;;
+            role_name_*) expected_failed=1 ;;
             ids1|ids2|identifiers|apply2|plan2)
                 [ "$SUITE" != simhash_update ] || expected_failed=1
                 ;;

@@ -302,23 +302,25 @@ enum ReplacementClass {
 }
 
 const REPLACEMENT_CLASSES: &[(&str, ReplacementClass)] = &[
-    // Alarm names are account/region-unique when set. CloudFormation generates
-    // one when omitted, so named replacements can use a temporary name.
+    // Alarm names are account/region-unique. Create-before-destroy needs a fresh
+    // name from alarm_name_prefix; an unchanged fixed name is a plan error.
     (
         "cloudwatch.Alarm",
         ReplacementClass::Attribute("alarm_name"),
     ),
     // Distribution aliases are globally unique and cannot coexist.
     ("cloudfront.Distribution", ReplacementClass::Conflicting),
-    // The top-level create-only name is account-unique, so replacement must
-    // temporarily rename it.
+    // The top-level create-only name is account-unique. Create-before-destroy
+    // needs a fresh name from name_prefix; an unchanged fixed name is a plan error.
     ("cloudfront.Function", ReplacementClass::Attribute("name")),
-    // The account-unique name is nested, so it cannot be temporarily renamed.
+    // The account-unique name is nested, so it has no *_prefix companion for
+    // generating a fresh name during create-before-destroy replacement.
     (
         "cloudfront.OriginAccessControl",
         ReplacementClass::Conflicting,
     ),
-    // The account-unique name is nested in the config, so it cannot be temporarily renamed.
+    // The account-unique name is nested in the config, so it has no *_prefix
+    // companion for generating a fresh name during create-before-destroy replacement.
     (
         "cloudfront.ResponseHeadersPolicy",
         ReplacementClass::Conflicting,
@@ -435,17 +437,17 @@ const REPLACEMENT_CLASSES: &[(&str, ReplacementClass)] = &[
     ("s3.Bucket", ReplacementClass::Attribute("bucket_name")),
     // One policy per bucket; `bucket` is the parent, not this resource's own name.
     ("s3.BucketPolicy", ReplacementClass::Conflicting),
-    // A temporary-name suffix would make a FIFO topic name stop ending in
-    // `.fifo`, so SNS topics cannot use create-before-destroy replacement.
+    // Prefix-generated names end in 8 random lowercase hex chars, not `.fifo`.
+    // They cannot name FIFO topics, so topics are classified as Conflicting.
     ("sns.Topic", ReplacementClass::Conflicting),
     // Subscribe is idempotent for a topic/protocol/endpoint tuple and returns
     // the same ARN; create-before-destroy would then delete that subscription.
     ("sns.Subscription", ReplacementClass::Conflicting),
-    // BudgetName is nested in Budget and account-unique, so replacement cannot
-    // temporarily rename an explicitly named budget.
+    // BudgetName is account-unique and nested in Budget, so it has no *_prefix
+    // companion for generating a fresh name during create-before-destroy replacement.
     ("budgets.Budget", ReplacementClass::Conflicting),
-    // Schedule names are user-chosen and replacement can use a temporary name
-    // within the same schedule group.
+    // Schedule names are unique within a schedule group. Create-before-destroy
+    // needs a fresh name from name_prefix; an unchanged fixed name is a plan error.
     ("scheduler.Schedule", ReplacementClass::Attribute("name")),
     // Schedule group names are user-chosen and unique within an account and region.
     (
