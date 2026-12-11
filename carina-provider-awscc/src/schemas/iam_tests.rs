@@ -15,6 +15,7 @@ use carina_core::schema::{
     ValidatedResourceSchema, builtin_type_registry,
 };
 use carina_core::test_utils::load_canonical_buffer_configuration;
+use carina_core::upstream_exports::UpstreamTypeSource;
 use carina_core::validation::{
     deferred_types::with_session_for_test, typecheck::check_type_expr_value,
 };
@@ -589,7 +590,12 @@ fn deferred_interpolated_role_names_validate_constraints_after_resolution() {
             &context,
         )
         .unwrap();
-        let configuration = load_canonical_buffer_configuration(&parsed, &schemas, &context);
+        let configuration = load_canonical_buffer_configuration(
+            &parsed,
+            &schemas,
+            &context,
+            UpstreamTypeSource::Unavailable,
+        );
         let report = configuration.judged().report();
         // Derive the exact destination declaration from the registered IAM field.
         let expected = report

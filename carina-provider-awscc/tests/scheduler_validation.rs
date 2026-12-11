@@ -13,6 +13,7 @@ use carina_core::schema::{
 use carina_core::test_utils::{
     legacy_validate_resources as validate_resources, load_canonical_buffer_configuration,
 };
+use carina_core::upstream_exports::UpstreamTypeSource;
 use carina_core::validation::validate_resource_ref_types;
 use carina_provider_awscc::schemas::generated::scheduler::schedule::scheduler_schedule_config;
 use carina_provider_awscc::schemas::generated::scheduler::schedule_group::scheduler_schedule_group_config;
@@ -118,7 +119,12 @@ fn validate_scheduler(source: &str) -> Result<(), String> {
     )?;
 
     let bindings = BindingIndex::from_parsed(&parsed, &schemas, &context);
-    let configuration = load_canonical_buffer_configuration(&parsed, &schemas, &context);
+    let configuration = load_canonical_buffer_configuration(
+        &parsed,
+        &schemas,
+        &context,
+        UpstreamTypeSource::Unavailable,
+    );
     validate_resource_ref_types(
         configuration.judged(),
         &HashSet::new(),
