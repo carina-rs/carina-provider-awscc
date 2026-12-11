@@ -19,6 +19,7 @@ use carina_core::schema::{
 use carina_core::test_utils::{
     legacy_validate_resources as validate_resources, load_canonical_buffer_configuration,
 };
+use carina_core::upstream_exports::UpstreamTypeSource;
 use carina_core::validation::{
     ValidationTypeContext, check_bare_binding_uses, validate_resource_ref_types,
 };
@@ -108,7 +109,8 @@ pub(crate) fn try_validate_fixtures(cases: &[(&str, &str)]) -> Result<(), String
     for (path, source) in cases {
         let mut parsed = parse_file(source, Path::new(path), context)
             .map_err(|error| format!("{path}: {error}"))?;
-        let configuration = load_buffer_configuration(&parsed, &schemas, context);
+        let configuration =
+            load_buffer_configuration(&parsed, &schemas, context, UpstreamTypeSource::Unavailable);
         let binding_uses = check_bare_binding_uses(&ValidationTypeContext::new(
             configuration.judged(),
             &loaded_context,
@@ -139,7 +141,12 @@ pub(crate) fn try_validate_fixtures(cases: &[(&str, &str)]) -> Result<(), String
         )
         .map_err(|error| format!("{path}: {error}"))?;
         let bindings = BindingIndex::from_parsed(&parsed, &schemas, context);
-        let configuration = load_canonical_buffer_configuration(&parsed, &schemas, context);
+        let configuration = load_canonical_buffer_configuration(
+            &parsed,
+            &schemas,
+            context,
+            UpstreamTypeSource::Unavailable,
+        );
         validate_resource_ref_types(
             configuration.judged(),
             &HashSet::new(),
