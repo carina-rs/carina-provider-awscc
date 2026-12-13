@@ -8,25 +8,69 @@ failed=0
 while IFS= read -r -d '' script; do
     if ! awk '
         function report(message) {
-            printf "%s:%d: %s\n", FILENAME, FNR, message
+            printf "%s:%d: %s\n", FILENAME, line_number, message
             failed = 1
         }
-        /^[[:space:]]*#/ { next }
-        {
-            if ($0 ~ /\$(\{CARINA_BIN\}|CARINA_BIN)["\047]?[[:space:]]+plan([[:space:];|&()<>]|$)/ &&
-                index($0, "--detailed-exitcode") == 0) {
-                report("carina plan without --detailed-exitcode (exits 0 even with changes); use plan_verify_step")
+        function mask_quotes(text,    masked, token) {
+            while (match(text, /"([^"\\]|\\.)*"|\047[^\047]*\047|\\./)) {
+                masked = masked substr(text, 1, RSTART - 1)
+                token = substr(text, RSTART, RLENGTH)
+                if (token ~ /^["\047]\$(\{CARINA_BIN\}|CARINA_BIN)["\047]$/) {
+                    masked = masked substr(token, 2, length(token) - 2)
+                } else {
+                    masked = masked "_"
+                }
+                text = substr(text, RSTART + RLENGTH)
+            }
+            return masked text
+        }
+        function check_line(line,    command, arguments, status_command) {
+            command = mask_quotes(line)
+            while (match(command, /(^|[[:space:];|&()<>])\$(\{CARINA_BIN\}|CARINA_BIN)[[:space:]]+/)) {
+                command = substr(command, RSTART + RLENGTH)
+                arguments = command
+                sub(/[);|&].*$/, "", arguments)
+                if (arguments ~ /(^|[[:space:]<>])plan([[:space:]<>]|$)/) {
+                    if (arguments !~ /(^|[[:space:]<>])--detailed-exitcode([[:space:]<>]|$)/) {
+                        report("carina plan without --detailed-exitcode (exits 0 even with changes); use plan_verify_step")
+                    } else {
+                        status_command = command
+                        sub(/;.*$/, "", status_command)
+                        if (status_command ~ /\|\|[[:space:]]*(true|:)([[:space:];|&()<>]|$)/) {
+                            report("carina plan exit status discarded; use plan_verify_step or check the status")
+                        }
+                    }
+                }
             }
 
-            command = $0
-            if (sub(/^[[:space:]]*run_step[[:space:]]+"([^"\\]|\\.)*"/, "", command)) {
-                gsub(/"([^"\\]|\\.)*"|\047[^\047]*\047|\\./, "_", command)
+            command = line
+            if (sub(/^[[:space:]]*run_step[[:space:]]+("([^"\\]|\\.)*"|\047[^\047]*\047)/, "", command)) {
+                command = mask_quotes(command)
                 if (command ~ /(^|[[:space:];|&()<>])plan([[:space:];|&()<>]|$)/) {
                     report("run_step cannot verify a plan; use plan_verify_step")
                 }
             }
         }
-        END { exit failed }
+        /^[[:space:]]*#/ { next }
+        {
+            if (!continued) {
+                line_number = FNR
+            }
+            logical_line = logical_line $0
+            continued = sub(/\\$/, "", logical_line)
+            if (continued) {
+                next
+            }
+
+            check_line(logical_line)
+            logical_line = ""
+        }
+        END {
+            if (continued) {
+                check_line(logical_line)
+            }
+            exit failed
+        }
     ' "$script" >&2; then
         failed=1
     fi

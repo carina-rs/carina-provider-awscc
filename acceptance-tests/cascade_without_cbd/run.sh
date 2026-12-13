@@ -98,11 +98,11 @@ PLAN_RC=0
 PLAN_OUTPUT=$(cd "$WORK_DIR" && "$CARINA_BIN" plan --detailed-exitcode . 2>&1) || PLAN_RC=$?
 echo "$PLAN_OUTPUT"
 
-if echo "$PLAN_OUTPUT" | grep -q "create before destroy"; then
+if [ "$PLAN_RC" -eq 2 ] && echo "$PLAN_OUTPUT" | grep -q "create before destroy"; then
     echo "  ✓ create_before_destroy auto-detected in plan"
     PASS=$((PASS + 1))
 else
-    echo "  ✗ create_before_destroy NOT auto-detected in plan"
+    echo "  ✗ create_before_destroy NOT auto-detected in plan (plan exited $PLAN_RC)"
     FAIL=$((FAIL + 1))
 fi
 
