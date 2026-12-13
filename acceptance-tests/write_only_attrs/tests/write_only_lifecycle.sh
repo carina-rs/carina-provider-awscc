@@ -15,7 +15,7 @@ cd "$WORK_DIR"
 
 # Step 1: Create with write-only attribute
 run_step "step1: apply (create with write-only attr)" "$CARINA_BIN" apply --auto-approve .
-run_step "step1: plan-verify (no changes)" "$CARINA_BIN" plan .
+plan_verify_step "step1: plan-verify (no changes)"
 
 # Accepted write-only values are redacted in schema-v1 public state.
 assert_state_value "assert: max_drain_duration_seconds is redacted" \
@@ -28,17 +28,18 @@ prepare_work_dir "$WORK_DIR"
 
 # Plan should detect the change
 printf "  %-50s" "step2: plan detects value change"
-PLAN_OUTPUT=$("$CARINA_BIN" plan . 2>&1)
-if echo "$PLAN_OUTPUT" | grep -q "max_drain_duration_seconds"; then
+PLAN_RC=0
+PLAN_OUTPUT=$("$CARINA_BIN" plan --detailed-exitcode . 2>&1) || PLAN_RC=$?
+if [ "$PLAN_RC" -eq 2 ] && echo "$PLAN_OUTPUT" | grep -q "max_drain_duration_seconds"; then
     echo "OK"
     TEST_PASSED=$((TEST_PASSED + 1))
 else
-    echo "FAIL (no diff detected for write-only change)"
+    echo "FAIL (plan exited $PLAN_RC, or no diff detected for write-only change)"
     TEST_FAILED=$((TEST_FAILED + 1))
 fi
 
 run_step "step2: apply (update write-only attr)" "$CARINA_BIN" apply --auto-approve .
-run_step "step2: plan-verify (no changes)" "$CARINA_BIN" plan .
+plan_verify_step "step2: plan-verify (no changes)"
 
 # The updated accepted write-only value remains redacted in public state.
 assert_state_value "assert: updated max_drain_duration_seconds is redacted" \
@@ -51,17 +52,18 @@ prepare_work_dir "$WORK_DIR"
 
 # Plan should detect the removal
 printf "  %-50s" "step3: plan detects attribute removal"
-PLAN_OUTPUT=$("$CARINA_BIN" plan . 2>&1)
-if echo "$PLAN_OUTPUT" | grep -q "max_drain_duration_seconds"; then
+PLAN_RC=0
+PLAN_OUTPUT=$("$CARINA_BIN" plan --detailed-exitcode . 2>&1) || PLAN_RC=$?
+if [ "$PLAN_RC" -eq 2 ] && echo "$PLAN_OUTPUT" | grep -q "max_drain_duration_seconds"; then
     echo "OK"
     TEST_PASSED=$((TEST_PASSED + 1))
 else
-    echo "FAIL (no diff detected for write-only removal)"
+    echo "FAIL (plan exited $PLAN_RC, or no diff detected for write-only removal)"
     TEST_FAILED=$((TEST_FAILED + 1))
 fi
 
 run_step "step3: apply (remove write-only attr)" "$CARINA_BIN" apply --auto-approve .
-run_step "step3: plan-verify (no changes)" "$CARINA_BIN" plan .
+plan_verify_step "step3: plan-verify (no changes)"
 
 echo "  Cleanup: destroying resources..."
 "$CARINA_BIN" destroy --auto-approve . > /dev/null 2>&1 || true

@@ -11,7 +11,7 @@ ACTIVE_WORK_DIR="$WORK_DIR"
 cd "$WORK_DIR"
 
 run_step "step1: apply" "$CARINA_BIN" apply --auto-approve .
-run_step "step2: plan-verify" "$CARINA_BIN" plan .
+plan_verify_step "step2: plan-verify"
 
 assert_state_resource_count "assert: 1 resource created" "1" "$WORK_DIR"
 
@@ -42,7 +42,7 @@ assert_state_value "assert: decrypted tag is redacted" \
 
 # Verify the actual AWS resource has the decrypted value
 # (plan idempotency confirms the value was sent correctly)
-run_step "step3: plan still idempotent" "$CARINA_BIN" plan .
+plan_verify_step "step3: plan still idempotent"
 
 echo "  Cleanup: destroying resources..."
 "$CARINA_BIN" destroy --auto-approve . > /dev/null 2>&1 || true

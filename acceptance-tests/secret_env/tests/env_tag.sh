@@ -13,7 +13,7 @@ cd "$WORK_DIR"
 export CARINA_TEST_ENV_VALUE="production"
 
 run_step "step1: apply" "$CARINA_BIN" apply --auto-approve .
-run_step "step2: plan-verify" "$CARINA_BIN" plan .
+plan_verify_step "step2: plan-verify"
 
 assert_state_resource_count "assert: 1 resource created" "1" "$WORK_DIR"
 

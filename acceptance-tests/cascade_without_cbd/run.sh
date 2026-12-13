@@ -94,7 +94,8 @@ run_step "apply step1 (create VPC + subnet)" "$STEP1" apply --auto-approve
 echo ""
 echo "── plan step2 (expect cascade) ──"
 swap_crn "$STEP2" "$WORK_DIR"
-PLAN_OUTPUT=$(cd "$WORK_DIR" && "$CARINA_BIN" plan . 2>&1) || true
+PLAN_RC=0
+PLAN_OUTPUT=$(cd "$WORK_DIR" && "$CARINA_BIN" plan --detailed-exitcode . 2>&1) || PLAN_RC=$?
 echo "$PLAN_OUTPUT"
 
 if echo "$PLAN_OUTPUT" | grep -q "create before destroy"; then
@@ -112,14 +113,15 @@ run_step "apply step2 (replace VPC + subnet)" "$STEP2" apply --auto-approve
 echo ""
 echo "── plan-verify step2 ──"
 swap_crn "$STEP2" "$WORK_DIR"
-VERIFY_OUTPUT=$(cd "$WORK_DIR" && "$CARINA_BIN" plan . 2>&1) || true
+VERIFY_RC=0
+VERIFY_OUTPUT=$(cd "$WORK_DIR" && "$CARINA_BIN" plan --detailed-exitcode . 2>&1) || VERIFY_RC=$?
 echo "$VERIFY_OUTPUT"
 
-if echo "$VERIFY_OUTPUT" | grep -q "No changes"; then
+if [ "$VERIFY_RC" -eq 0 ]; then
     echo "  ✓ plan-verify: no changes (idempotent)"
     PASS=$((PASS + 1))
 else
-    echo "  ✗ plan-verify: unexpected changes detected"
+    echo "  ✗ plan-verify: plan exited $VERIFY_RC (2 = changes remain)"
     FAIL=$((FAIL + 1))
 fi
 

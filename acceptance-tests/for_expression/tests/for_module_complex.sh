@@ -12,7 +12,7 @@ cp -r "$SCRIPT_DIR/modules" "$WORK_DIR/modules"
 cd "$WORK_DIR"
 
 run_step "step1: apply" "$CARINA_BIN" apply --auto-approve .
-run_step "step2: plan-verify" "$CARINA_BIN" plan .
+plan_verify_step "step2: plan-verify"
 
 # 2 iterations x 2 resources per module (vpc + subnet) = 4 real resources (+ 2 virtual)
 assert_state_resource_count "assert: 4 resources created" "4" "$WORK_DIR"

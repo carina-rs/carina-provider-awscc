@@ -191,6 +191,34 @@ run_step() {
     fi
 }
 
+# plan_verify_step is the only way to write a plan-verify step; it uses --detailed-exitcode.
+# Plain carina plan exits 0 even when changes remain.
+plan_verify_step() {
+    local description="$1"
+    local output
+    local rc=0
+    prepare_work_dir "$(pwd)"
+    printf "  %-50s" "$description"
+    output=$("$CARINA_BIN" plan --detailed-exitcode . 2>&1) || rc=$?
+    case "$rc" in
+        0)
+            echo "OK"
+            TEST_PASSED=$((TEST_PASSED + 1))
+            ;;
+        2)
+            echo "FAIL (changes remain)"
+            printf '%s\n' "$output" | sed 's/^/    /'
+            TEST_FAILED=$((TEST_FAILED + 1))
+            ;;
+        *)
+            echo "FAIL (plan exited $rc)"
+            printf '%s\n' "$output" | sed 's/^/    /'
+            TEST_FAILED=$((TEST_FAILED + 1))
+            ;;
+    esac
+    return 0
+}
+
 # carina_state_query: Extract exactly one non-empty value from local state.
 # Args: work_dir jq_query
 carina_state_query() {

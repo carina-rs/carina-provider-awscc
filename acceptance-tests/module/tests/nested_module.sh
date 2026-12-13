@@ -12,7 +12,7 @@ cp -r "$SCRIPT_DIR/modules" "$WORK_DIR/modules"
 cd "$WORK_DIR"
 
 run_step "step1: apply" "$CARINA_BIN" apply --auto-approve .
-run_step "step2: plan-verify" "$CARINA_BIN" plan .
+plan_verify_step "step2: plan-verify"
 
 # network module produces vpc + subnet, network_with_rt adds route_table = 3 real resources
 assert_state_resource_count "assert: 3 resources created" "3" "$WORK_DIR"

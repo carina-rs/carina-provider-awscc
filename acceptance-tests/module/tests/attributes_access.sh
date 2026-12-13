@@ -11,7 +11,7 @@ cp -r "$SCRIPT_DIR/modules" "$WORK_DIR/modules"
 cd "$WORK_DIR"
 
 run_step "step1: apply" "$CARINA_BIN" apply --auto-approve .
-run_step "step2: plan-verify" "$CARINA_BIN" plan .
+plan_verify_step "step2: plan-verify"
 
 # Module produces vpc + subnet + virtual resource, plus route_table = 4 resources
 # (virtual resources are not in state)

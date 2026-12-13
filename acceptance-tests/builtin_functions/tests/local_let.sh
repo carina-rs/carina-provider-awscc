@@ -10,7 +10,7 @@ ACTIVE_WORK_DIR="$WORK_DIR"
 cd "$WORK_DIR"
 
 run_step "step1: apply" "$CARINA_BIN" apply --auto-approve .
-run_step "step2: plan-verify" "$CARINA_BIN" plan .
+plan_verify_step "step2: plan-verify"
 assert_state_value "assert: tag Name = 'local-let-production'" '.resources[0].current.attributes.tags.Name' 'local-let-production' "$WORK_DIR"
 assert_state_value "assert: tag Env = 'PRODUCTION'" '.resources[0].current.attributes.tags.Env' 'PRODUCTION' "$WORK_DIR"
 

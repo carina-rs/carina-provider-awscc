@@ -11,7 +11,7 @@ cp -r "$SCRIPT_DIR/modules" "$WORK_DIR/modules"
 cd "$WORK_DIR"
 
 run_step "step1: apply" "$CARINA_BIN" apply --auto-approve .
-run_step "step1: plan-verify" "$CARINA_BIN" plan --detailed-exitcode .
+plan_verify_step "step1: plan-verify"
 
 assert_state_resource_count "assert: 4 resources created" "4" "$WORK_DIR"
 
@@ -24,7 +24,7 @@ assert_state_value "assert: module subnet AZ" \
     'ap-northeast-1a' "$WORK_DIR"
 
 if cp "$SCRIPT_DIR/az_spelling_step2.crn" "$WORK_DIR/main.crn"; then
-    run_step "step2: plan-verify AZ spelling switch" "$CARINA_BIN" plan --detailed-exitcode .
+    plan_verify_step "step2: plan-verify AZ spelling switch"
 else
     echo "  FAIL: step2: swap config"
     TEST_FAILED=$((TEST_FAILED + 1))
