@@ -31,6 +31,8 @@ check_case() {
 check_case run-step-plain-plan 1 'run_step "step2: plan-verify" "$CARINA_BIN" plan .'
 check_case run-step-detailed-plan 1 'run_step "x" "$CARINA_BIN" plan --detailed-exitcode .'
 check_case captured-plain-plan 1 'out=$("$CARINA_BIN" plan . 2>&1) || true'
+check_case double-quoted-command-substitution 1 'echo "$("$CARINA_BIN" plan .)"' \
+    'carina plan without --detailed-exitcode'
 check_case wrapped-unquoted-plan 1 'out=$(cd "$d" && with_account_creds $CARINA_BIN plan "$d" 2>&1)'
 check_case cascade-run-step-plan 1 'run_step "plan step" "$STEP1" plan'
 check_case global-flag-plain-plan 1 '"$CARINA_BIN" --color never plan .'

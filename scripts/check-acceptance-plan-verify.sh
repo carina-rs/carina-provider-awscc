@@ -24,7 +24,8 @@ while IFS= read -r -d '' script; do
             }
             return masked text
         }
-        function check_line(line,    command, arguments, status_command) {
+        function check_line(line,    command, arguments, status_command, plan_reported) {
+            plan_reported = 0
             command = mask_quotes(line)
             while (match(command, /(^|[[:space:];|&()<>])\$(\{CARINA_BIN\}|CARINA_BIN)[[:space:]]+/)) {
                 command = substr(command, RSTART + RLENGTH)
@@ -32,7 +33,10 @@ while IFS= read -r -d '' script; do
                 sub(/[);|&].*$/, "", arguments)
                 if (arguments ~ /(^|[[:space:]<>])plan([[:space:]<>]|$)/) {
                     if (arguments !~ /(^|[[:space:]<>])--detailed-exitcode([[:space:]<>]|$)/) {
-                        report("carina plan without --detailed-exitcode (exits 0 even with changes); use plan_verify_step")
+                        if (!plan_reported) {
+                            report("carina plan without --detailed-exitcode (exits 0 even with changes); use plan_verify_step")
+                            plan_reported = 1
+                        }
                     } else {
                         status_command = command
                         sub(/;.*$/, "", status_command)
@@ -41,6 +45,13 @@ while IFS= read -r -d '' script; do
                         }
                     }
                 }
+            }
+
+            # Quoted command substitutions may be hidden by mask_quotes.
+            if (!plan_reported &&
+                line ~ /\$(\{CARINA_BIN\}|CARINA_BIN)["\047]?[[:space:]]+plan([[:space:];|&()<>]|$)/ &&
+                line !~ /--detailed-exitcode/) {
+                report("carina plan without --detailed-exitcode (exits 0 even with changes); use plan_verify_step")
             }
 
             command = line

@@ -50,7 +50,6 @@ check_case() {
 
     # Call directly under errexit so a nonzero helper return fails the test.
     plan_verify_step "$description" > "$STDOUT_FILE"
-    assert_equal "exit $rc returns zero" "0" "$?"
 
     printf -v expected_output '  %-50s%s' "$description" "$expected_result"
     if [ "$rc" -ne 0 ]; then
