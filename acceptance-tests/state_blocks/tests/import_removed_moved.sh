@@ -31,7 +31,7 @@ printf "  %-50s%s\n" "info: vpc_id" "$VPC_ID"
 # Step 2: Move vpc -> main_vpc
 cp "$SCRIPT_DIR/step2_moved.crn" "$WORK_DIR/main.crn"
 run_step "step2: apply moved block" "$CARINA_BIN" apply --auto-approve .
-run_step "step2: plan-verify (no changes)" "$CARINA_BIN" plan .
+plan_verify_step "step2: plan-verify (no changes)"
 
 # Verify the resource name changed in state
 assert_state_value "assert: resource name = 'main_vpc'" \
@@ -59,7 +59,7 @@ fi
 # Step 4: Import the VPC back
 sed "s/PLACEHOLDER/$VPC_ID/" "$SCRIPT_DIR/step4_import.crn" > "$WORK_DIR/main.crn"
 run_step "step4: apply import block" "$CARINA_BIN" apply --auto-approve .
-run_step "step4: plan-verify (no changes)" "$CARINA_BIN" plan .
+plan_verify_step "step4: plan-verify (no changes)"
 
 assert_state_resource_count "assert: 1 resource in state" "1" "$WORK_DIR"
 assert_state_value "assert: resource name = 'imported_vpc'" \

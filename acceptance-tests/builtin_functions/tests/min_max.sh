@@ -10,7 +10,7 @@ ACTIVE_WORK_DIR="$WORK_DIR"
 cd "$WORK_DIR"
 
 run_step "step1: apply" "$CARINA_BIN" apply --auto-approve .
-run_step "step2: plan-verify" "$CARINA_BIN" plan .
+plan_verify_step "step2: plan-verify"
 assert_state_value "assert: tag MinPort = 'port-8080'" '.resources[0].current.attributes.tags.MinPort' 'port-8080' "$WORK_DIR"
 assert_state_value "assert: tag MaxPort = 'port-9090'" '.resources[0].current.attributes.tags.MaxPort' 'port-9090' "$WORK_DIR"
 

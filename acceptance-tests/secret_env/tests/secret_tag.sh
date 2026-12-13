@@ -13,7 +13,7 @@ cd "$WORK_DIR"
 export CARINA_TEST_SECRET_VALUE="super-secret-value"
 
 run_step "step1: apply" "$CARINA_BIN" apply --auto-approve .
-run_step "step2: plan-verify" "$CARINA_BIN" plan .
+plan_verify_step "step2: plan-verify"
 
 assert_state_resource_count "assert: 1 resource created" "1" "$WORK_DIR"
 
@@ -45,7 +45,7 @@ assert_state_value "assert: secret tag is redacted" \
 # Verify the actual AWS resource has the real value (not the hash)
 # We check by verifying plan is idempotent (no changes) — if the value
 # were wrong, plan would detect a diff
-run_step "step3: plan still idempotent" "$CARINA_BIN" plan .
+plan_verify_step "step3: plan still idempotent"
 
 echo "  Cleanup: destroying resources..."
 "$CARINA_BIN" destroy --auto-approve . > /dev/null 2>&1 || true
