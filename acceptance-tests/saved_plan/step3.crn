@@ -1,0 +1,14 @@
+provider awscc {
+  region = awscc.Region.ap_northeast_1
+}
+
+# Step 3: replace the log group by changing its name prefix.
+let log_group = awscc.logs.LogGroup {
+  log_group_name        = '/acceptance-test/saved-plan-b'
+  retention_in_days     = 14
+
+  tags = {
+    Purpose   = 'saved-plan'
+    SecretTag = secret(env('CARINA_TEST_SAVED_PLAN_SECRET'))
+  }
+}
