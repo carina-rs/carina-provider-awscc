@@ -1,0 +1,42 @@
+# AWS::Budgets::Budget: custom CFN ResourceTags property, exposed as tags.
+
+provider awscc {
+  region = awscc.Region.us_east_1
+
+  default_tags = {
+    Environment = 'acceptance-test'
+    Owner       = 'carina-default'
+    Suite       = 'default-tags'
+  }
+}
+
+awscc.budgets.Budget {
+  budget = {
+    budget_limit = {
+      amount = 5.0
+      unit   = 'USD'
+    }
+
+    budget_name  = 'carina-acc-test-default-tags'
+    budget_type  = cost
+    time_unit    = monthly
+  }
+
+  notifications_with_subscribers = [{
+    notification = {
+      comparison_operator = greater_than
+      notification_type   = actual
+      threshold           = 80.0
+      threshold_type      = percentage
+    }
+
+    subscribers  = [{
+      address           = 'carina-acc-test@example.com'
+      subscription_type = email
+    }]
+  }]
+
+  tags = {
+    Owner = 'authored-owner'
+  }
+}
