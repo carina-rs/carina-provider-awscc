@@ -1,0 +1,20 @@
+# AWS::Logs::LogGroup: list-shaped CFN Tags (array of Key/Value).
+
+provider awscc {
+  region = awscc.Region.ap_northeast_1
+
+  default_tags = {
+    Environment = 'acceptance-test'
+    Owner       = 'carina-default'
+    Suite       = 'default-tags'
+  }
+}
+
+awscc.logs.LogGroup {
+  log_group_name    = '/acceptance-test/default-tags-log-group'
+  retention_in_days = 1
+
+  tags = {
+    Owner = 'authored-owner'
+  }
+}

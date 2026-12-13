@@ -1743,6 +1743,20 @@ deep_cleanup_account() {
         0 \
         --type custom
 
+    # 21. Delete orphaned SSM parameters
+    local parameters
+    deep_cleanup_enumerate "$account" "SSM parameters" parameters \
+        aws ssm describe-parameters \
+        --parameter-filters 'Key=Name,Option=BeginsWith,Values=/acceptance-test/' \
+        --query 'Parameters[*].Name' --output text
+    local name
+    for name in $parameters; do
+        [ -z "$name" ] && continue
+        echo "  Cleaning SSM parameter $name..."
+        deep_cleanup_delete_resource "$account" "delete SSM parameter $name" \
+            aws ssm delete-parameter --name "$name"
+    done
+
     local found=$((DEEP_CLEANUP_DELETED_COUNT + DEEP_CLEANUP_FAILED_COUNT))
     local summary="$account: $found found, $DEEP_CLEANUP_DELETED_COUNT deleted, $DEEP_CLEANUP_FAILED_COUNT failed"
     if [ "$DEEP_CLEANUP_ENUMERATION_FAILURE_COUNT" -gt 0 ]; then

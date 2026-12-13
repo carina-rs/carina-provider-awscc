@@ -375,6 +375,7 @@ awscc.scheduler.Schedule|aws scheduler delete-schedule
 awscc.scheduler.ScheduleGroup|aws scheduler delete-schedule-group
 awscc.sns.Subscription|aws sns unsubscribe
 awscc.sns.Topic|aws sns delete-topic
+awscc.ssm.Parameter|aws ssm delete-parameter
 awscc.wafv2.WebAcl|aws wafv2 delete-web-acl
 EOF
 

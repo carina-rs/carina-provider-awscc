@@ -1,0 +1,21 @@
+# AWS::SSM::Parameter: map-shaped CFN Tags (JSON object).
+
+provider awscc {
+  region = awscc.Region.ap_northeast_1
+
+  default_tags = {
+    Environment = 'acceptance-test'
+    Owner       = 'carina-default'
+    Suite       = 'default-tags'
+  }
+}
+
+awscc.ssm.Parameter {
+  name  = '/acceptance-test/default-tags-parameter'
+  type  = string
+  value = 'default-tags'
+
+  tags = {
+    Owner = 'authored-owner'
+  }
+}
