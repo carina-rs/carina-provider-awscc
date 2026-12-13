@@ -1,7 +1,8 @@
 # ElasticLoadBalancingV2 Listener - nested write-only OIDC update
 #
-# The two suite steps differ only in ssl_policy. The provider must retain the
-# nested write-only client_secret in the CloudControl patch base (carina#3984).
+# The two suite steps update ssl_policy, ALB and target group attributes in place.
+# The provider must retain the nested write-only client_secret in the
+# CloudControl patch base (carina#3984).
 
 provider awscc {
   region = awscc.Region.ap_northeast_1
@@ -72,6 +73,12 @@ let alb = awscc.elasticloadbalancingv2.LoadBalancer {
   subnets         = [subnet_a.subnet_id, subnet_c.subnet_id]
   security_groups = [alb_sg.group_id]
 
+  # #511 / carina#4118: AWS fills in defaults; only the authored attribute may be planned.
+  load_balancer_attributes = [{
+    key   = 'idle_timeout.timeout_seconds'
+    value = '120'
+  }]
+
   tags = {
     Name        = 'carina-acc-test-oidc-alb'
     Environment = 'acceptance-test'
@@ -86,6 +93,12 @@ let target_group = awscc.elasticloadbalancingv2.TargetGroup {
   ip_address_type   = ipv4
   vpc_id            = vpc.vpc_id
   health_check_path = '/'
+
+  # #511 / carina#4118: AWS fills in defaults; only the authored attribute may be planned.
+  target_group_attributes = [{
+    key   = 'deregistration_delay.timeout_seconds'
+    value = '60'
+  }]
 
   tags = {
     Name        = 'carina-acc-test-oidc-tg'

@@ -365,7 +365,7 @@ if [ -z "$SUITE_FILTER" ] || [[ "$SUITE" == *"$SUITE_FILTER"* ]]; then
     runner_dir="$TEST_TMP/acceptance-tests/$SUITE"
     mkdir -p "$runner_dir"
     cp "$SCRIPT_DIR/../$SUITE/"*.crn "$runner_dir/"
-    overrides="with_account_creds generate_certificate import_certificate assert_updated_listener assert_listener_gone assert_load_balancer_gone assert_target_group_gone delete_certificate_with_retries plan_ssl_policy_update"
+    overrides="with_account_creds generate_certificate import_certificate assert_updated_listener assert_listener_gone assert_load_balancer_gone assert_target_group_gone delete_certificate_with_retries plan_in_place_update"
     # Preserve literal profile expansions when replacing authentication checks.
     # shellcheck disable=SC2016
     awk -v overrides="$overrides" '
@@ -389,7 +389,7 @@ if [ -z "$SUITE_FILTER" ] || [[ "$SUITE" == *"$SUITE_FILTER"* ]]; then
         -e 's/${AWS_PROFILE:-}/${AWS_PROFILE:-stub}/g' \
         -e 's/with AWS_PROFILE=\$AWS_PROFILE/with stubbed credentials/g' > "$runner_dir/run.sh"
 
-    scenarios="none registration init apply plan release injection swap destroy plan_ssl_policy_update assert_updated_listener generate_certificate import_certificate certificate_delayed"
+    scenarios="none registration init apply plan release injection swap destroy plan_in_place_update assert_updated_listener generate_certificate import_certificate certificate_delayed"
     scenarios="$scenarios plan_known_4469 plan_known_4469_reordered plan_unexpected_diff plan_other_attribute plan_two_resources"
     for FAIL_AT in $scenarios; do
         [ -z "$SCENARIO_FILTER" ] || [ "$FAIL_AT" = "$SCENARIO_FILTER" ] || continue

@@ -1,6 +1,6 @@
 # ElasticLoadBalancingV2 TargetGroup - Basic test
 #
-# Tests: IP target type target group in a VPC.
+# Tests: IP target type target group in a VPC with an authored deregistration delay.
 
 provider awscc {
   region = awscc.Region.ap_northeast_1
@@ -22,6 +22,12 @@ awscc.elasticloadbalancingv2.TargetGroup {
   ip_address_type   = ipv4
   vpc_id            = vpc.vpc_id
   health_check_path = '/'
+
+  # #511 / carina#4118: AWS fills in defaults; only the authored attribute may be planned.
+  target_group_attributes = [{
+    key   = 'deregistration_delay.timeout_seconds'
+    value = '60'
+  }]
 
   tags = {
     Environment = 'acceptance-test'

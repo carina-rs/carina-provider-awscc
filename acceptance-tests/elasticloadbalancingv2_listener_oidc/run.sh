@@ -1,6 +1,8 @@
 #!/bin/bash
 # Standalone acceptance test for an HTTPS listener update that must retain a
 # nested write-only authenticate-oidc client secret (carina#3984).
+# Also update ALB and target group attributes in place without planning AWS
+# defaults (#511 / carina#4118).
 #
 # Usage:
 #   env AWS_PROFILE="<profile>" ./run.sh
@@ -139,7 +141,11 @@ plan_verify() {
     return 0
 }
 
-plan_ssl_policy_update() {
+# Require exactly three in-place updates: listener ssl_policy, ALB idle timeout,
+# and target group deregistration delay. Reject replacements and extra changes.
+# Measured in ap-northeast-1 on 2026-12-13 with carina v0.19.0: dependent
+# resources render under └─; unchanged keys of a changed list element are hidden.
+plan_in_place_update() {
     local output
     local rc=0
     output=$(cd "$ACTIVE_WORK_DIR" && with_account_creds run_with_timeout 600 "$CARINA_BIN" plan --detailed-exitcode . 2>&1) || rc=$?
@@ -150,14 +156,39 @@ plan_ssl_policy_update() {
         return 1
     fi
 
-    if grep -Eq '^[[:space:]]*-/\+[[:space:]]+awscc\.elasticloadbalancingv2\.Listener([[:space:]]|$)|must be replaced' <<< "$output"; then
-        echo "Listener was planned for replacement, not an in-place update:" >&2
+    if grep -Eq '^[[:space:]]*((│|├|└|─)[[:space:]]*)*(-/\+|\+/-)[[:space:]]+awscc\.elasticloadbalancingv2\.(Listener|LoadBalancer|TargetGroup)([[:space:]]|$)|must be replaced' <<< "$output"; then
+        echo "Listener, ALB or target group was planned for replacement:" >&2
         echo "$output" >&2
         return 1
     fi
 
-    if ! grep -Eq '^[[:space:]]*~[[:space:]]+awscc\.elasticloadbalancingv2\.Listener([[:space:]]|$)' <<< "$output"; then
+    if ! grep -Eq '^[[:space:]]*((│|├|└|─)[[:space:]]*)*~[[:space:]]+awscc\.elasticloadbalancingv2\.Listener([[:space:]]|$)' <<< "$output"; then
         echo "Listener plan did not contain the in-place update marker:" >&2
+        echo "$output" >&2
+        return 1
+    fi
+
+    if ! grep -Eq '^[[:space:]]*((│|├|└|─)[[:space:]]*)*~[[:space:]]+awscc\.elasticloadbalancingv2\.LoadBalancer[[:space:]]+alb([[:space:]]|$)' <<< "$output"; then
+        echo "ALB plan did not contain the in-place update marker:" >&2
+        echo "$output" >&2
+        return 1
+    fi
+
+    if ! grep -Eq '^[[:space:]]*((│|├|└|─)[[:space:]]*)*~[[:space:]]+awscc\.elasticloadbalancingv2\.TargetGroup[[:space:]]+target_group([[:space:]]|$)' <<< "$output"; then
+        echo "Target group plan did not contain the in-place update marker:" >&2
+        echo "$output" >&2
+        return 1
+    fi
+
+    if ! grep -Fq "'120' → '180'" <<< "$output" \
+        || ! grep -Fq "'60' → '90'" <<< "$output"; then
+        echo "Plan did not contain the expected ALB and target group attribute updates:" >&2
+        echo "$output" >&2
+        return 1
+    fi
+
+    if ! grep -Fxq 'Plan: 0 to add, 3 to change, 0 to destroy.' <<< "$output"; then
+        echo "Expected exactly three in-place updates in the plan summary:" >&2
         echo "$output" >&2
         return 1
     fi
@@ -428,8 +459,8 @@ record_step "step1: apply HTTPS OIDC listener" apply_listener
 plan_verify "$WORK_DIR"
 
 record_step "step2: install updated fixture" install_config "$SCRIPT_DIR/step2.crn"
-record_step "step2: plan in-place ssl_policy update" plan_ssl_policy_update
-record_step "step2: apply ssl_policy update" apply_listener
+record_step "step2: plan in-place listener, ALB and target group updates" plan_in_place_update
+record_step "step2: apply listener, ALB and target group updates" apply_listener
 plan_verify "$WORK_DIR"
 record_step "assert: policy and OIDC action survived update" assert_updated_listener
 if [ -s "$CERT_TEMP_DIR/listener-arn" ]; then
