@@ -178,6 +178,10 @@ case "$1" in
             exit 2
         fi
         [ "$command_name" != plan ] || [ "$FAIL_AT" != plan_changes ] || exit 2
+        if [ "$command_name" = plan ] && [ -f "${STUB_PLAN_OUTPUT:-}" ]; then
+            cat "$STUB_PLAN_OUTPUT"
+            exit 2
+        fi
         ;;
     destroy) [ "$FAIL_AT" != cleanup ] && [ "$FAIL_AT" != destroy ] ;;
     *) echo "Unexpected carina command: $*" >&2; exit 64 ;;
@@ -386,6 +390,7 @@ if [ -z "$SUITE_FILTER" ] || [[ "$SUITE" == *"$SUITE_FILTER"* ]]; then
         -e 's/with AWS_PROFILE=\$AWS_PROFILE/with stubbed credentials/g' > "$runner_dir/run.sh"
 
     scenarios="none registration init apply plan release injection swap destroy plan_ssl_policy_update assert_updated_listener generate_certificate import_certificate certificate_delayed"
+    scenarios="$scenarios plan_known_4469 plan_known_4469_reordered plan_unexpected_diff plan_other_attribute plan_two_resources"
     for FAIL_AT in $scenarios; do
         [ -z "$SCENARIO_FILTER" ] || [ "$FAIL_AT" = "$SCENARIO_FILTER" ] || continue
         export FAIL_AT
@@ -398,20 +403,81 @@ if [ -z "$SUITE_FILTER" ] || [[ "$SUITE" == *"$SUITE_FILTER"* ]]; then
         expected_applies=2
         expected_destroy=1
         case "$FAIL_AT" in
-            none|certificate_delayed) expected_failed=0 ;;
+            none|certificate_delayed|plan_known_4469|plan_known_4469_reordered) expected_failed=0 ;;
             injection|registration|generate_certificate|import_certificate)
                 expected_plans=0; expected_applies=0; expected_destroy=0 ;;
             apply) expected_failed=$expected_applies ;;
-            plan) expected_failed=$expected_plans ;;
+            plan|plan_unexpected_diff|plan_other_attribute|plan_two_resources) expected_failed=$expected_plans ;;
             destroy) expected_destroy=3 ;;
+        esac
+        case "$FAIL_AT" in
+            plan_known_4469|plan_known_4469_reordered|plan_unexpected_diff|plan_two_resources)
+                cat > "$CASE_DIR/known-plan" <<'PLAN'
+Refreshing state...
+  ✓ awscc.ec2.Vpc vpc took 0.8s
+Execution Plan:
+
+  ~ awscc.elasticloadbalancingv2.Listener awscc_elasticloadbalancingv2_listener_02111389
+      default_actions:
+          {order: 2, target_group_arn: 'arn:aws:elasticloadbalancing:ap-northeast-1:000000000000:targetgroup/x/abc', type: forward}
+        ~ {
+            authenticate_oidc_config:
+              + client_secret: (secret)
+            # (2 unchanged fields hidden)
+          }
+      # (5 unchanged attributes hidden)
+
+Plan: 0 to add, 1 to change, 0 to destroy.
+PLAN
+                awk -v scenario="$FAIL_AT" '
+                    scenario == "plan_known_4469_reordered" && /^          \{order: / {
+                        forward = $0
+                        next
+                    }
+                    scenario == "plan_two_resources" && /^Plan:/ {
+                        print "  ~ awscc.elasticloadbalancingv2.TargetGroup target_group"
+                        print "      tags:"
+                        print "        + Owner: \047x\047"
+                        sub(/1 to change/, "2 to change")
+                    }
+                    { print }
+                    scenario == "plan_known_4469_reordered" && /^          \}$/ { print forward }
+                    scenario == "plan_unexpected_diff" && /^              \+ client_secret:/ {
+                        print "              ~ issuer: \047https://a.example.com\047 → \047https://b.example.com\047"
+                    }
+                ' "$CASE_DIR/known-plan" > "$CASE_DIR/plan-output"
+                export STUB_PLAN_OUTPUT="$CASE_DIR/plan-output"
+                ;;
+            plan_other_attribute)
+                cat > "$CASE_DIR/plan-output" <<'PLAN'
+Execution Plan:
+
+  ~ awscc.elasticloadbalancingv2.Listener awscc_elasticloadbalancingv2_listener_02111389
+      ssl_policy: 'A' → 'B'
+
+Plan: 0 to add, 1 to change, 0 to destroy.
+PLAN
+                export STUB_PLAN_OUTPUT="$CASE_DIR/plan-output"
+                ;;
         esac
         status=0
         bash "$runner_dir/run.sh" > "$CASE_DIR/output" 2>&1 || status=$?
+        unset STUB_PLAN_OUTPUT
         expected_status=1
         [ "$expected_failed" -ne 0 ] || expected_status=0
         [ "$status" -eq "$expected_status" ] || fail "expected exit $expected_status, got $status"
         grep -Eq "^(Total|Results): [0-9]+ passed, $expected_failed failed$" "$CASE_DIR/output" ||
             fail "missing summary or incorrect failure count"
+        case "$FAIL_AT" in
+            plan_known_4469|plan_known_4469_reordered)
+                [ "$(grep -Ec '^  plan-verify[[:space:]]+OK \(known failure only: carina#4469\)$' "$CASE_DIR/output" || true)" -eq 2 ] ||
+                    fail "expected both plan-verify steps to accept only the known carina#4469 diff"
+                ;;
+            plan_unexpected_diff|plan_other_attribute|plan_two_resources)
+                [ "$(grep -Ec '^  plan-verify[[:space:]]+FAIL \(unexpected diff\)$' "$CASE_DIR/output" || true)" -eq 2 ] ||
+                    fail "expected both plan-verify steps to reject unexpected diffs"
+                ;;
+        esac
         if [ "$FAIL_AT" = injection ]; then
             grep -Eq '^  step1: inject provider source[[:space:]]+FAIL$' "$CASE_DIR/output" ||
                 fail "missing named provider-source injection failure"

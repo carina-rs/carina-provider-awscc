@@ -76,6 +76,38 @@ record_step() {
     fi
 }
 
+# Temporary workaround until carina#4469 is fixed; then remove this function and
+# its branch in plan_verify. This diff was measured in the carina v0.18.0-rc.1 and
+# v0.19.0-rc.1 acceptance runs in ap-northeast-1 at both plan-verify steps.
+# It depends on the order CloudControl returns default_actions, so some runs show
+# no diff (the v0.19.0 run on 2026-12-13 for awscc#650 showed none).
+is_known_4469_diff() {
+    awk '
+        !in_plan {
+            if ($0 == "Execution Plan:") in_plan = 1
+            next
+        }
+        /^[[:space:]]*$/ { next }
+        /^  ~ awscc\.elasticloadbalancingv2\.Listener [A-Za-z0-9_]+$/ { listener++; next }
+        /^      default_actions:$/ { default_actions++; next }
+        /^          \{order: [0-9]+, target_group_arn: \047[^\047]*\047, type: forward\}$/ { forward++; next }
+        /^        ~ \{$/ { changed_action++; next }
+        /^            authenticate_oidc_config:$/ { oidc_config++; next }
+        /^              \+ client_secret: \(secret\)$/ { client_secret++; next }
+        /^            # \([0-9]+ unchanged fields? hidden\)$/ { unchanged_fields++; next }
+        /^          \}$/ { closing_brace++; next }
+        /^      # \([0-9]+ unchanged attributes? hidden\)$/ { unchanged_attributes++; next }
+        /^Plan: 0 to add, 1 to change, 0 to destroy\.$/ { summary++; next }
+        { unexpected = 1 }
+        END {
+            exit !(in_plan && !unexpected && listener == 1 && default_actions == 1 &&
+                forward <= 1 && changed_action == 1 && oidc_config == 1 &&
+                client_secret == 1 && unchanged_fields <= 1 && closing_brace == 1 &&
+                unchanged_attributes <= 1 && summary == 1)
+        }
+    ' <<< "$1"
+}
+
 plan_verify() {
     local work_dir="$1"
 
@@ -90,9 +122,16 @@ plan_verify() {
         return 0
     fi
 
-    echo "FAIL"
     if [ "$rc" -eq 2 ]; then
-        echo "  ERROR: Post-apply plan detected changes:"
+        if is_known_4469_diff "$output"; then
+            echo "OK (known failure only: carina#4469)"
+            TOTAL_PASSED=$((TOTAL_PASSED + 1))
+            return 0
+        fi
+        echo "FAIL (unexpected diff)"
+        echo "  ERROR: Post-apply plan detected changes other than the known carina#4469 diff:"
+    else
+        echo "FAIL (plan exited $rc)"
     fi
     echo "  $output"
     TOTAL_FAILED=$((TOTAL_FAILED + 1))
