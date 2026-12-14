@@ -1,6 +1,7 @@
 # ElasticLoadBalancingV2 LoadBalancer - Basic test
 #
 # Tests: internal application load balancer with two subnets in different AZs.
+#        An authored idle timeout covers attribute default handling.
 
 provider awscc {
   region = awscc.Region.ap_northeast_1
@@ -66,6 +67,12 @@ awscc.elasticloadbalancingv2.LoadBalancer {
   ip_address_type = ipv4
   subnets         = [subnet_a.subnet_id, subnet_c.subnet_id]
   security_groups = [alb_sg.group_id]
+
+  # #511 / carina#4118: AWS fills in defaults; only the authored attribute may be planned.
+  load_balancer_attributes = [{
+    key   = 'idle_timeout.timeout_seconds'
+    value = '120'
+  }]
 
   tags = {
     Environment = 'acceptance-test'
