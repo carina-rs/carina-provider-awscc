@@ -377,6 +377,7 @@ awscc.sns.Subscription|aws sns unsubscribe
 awscc.sns.Topic|aws sns delete-topic
 awscc.ssm.Parameter|aws ssm delete-parameter
 awscc.wafv2.WebAcl|aws wafv2 delete-web-acl
+awscc.wafv2.WebAclAssociation|aws wafv2 disassociate-web-acl
 EOF
 
 command cat > "$ALLOWLIST_FILE" <<'EOF'
