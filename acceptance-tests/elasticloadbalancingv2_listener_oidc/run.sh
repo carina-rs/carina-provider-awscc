@@ -194,6 +194,12 @@ plan_in_place_update() {
         return 1
     fi
 
+    if ! grep -Fxq 'Execution Plan:' <<< "$output"; then
+        echo "Plan did not contain the exact Execution Plan: header:" >&2
+        echo "$output" >&2
+        return 1
+    fi
+
     local unexpected_lines
     unexpected_lines=$(
         awk '

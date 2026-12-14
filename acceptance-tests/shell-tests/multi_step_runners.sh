@@ -351,6 +351,11 @@ stub_dependency() {
     echo "$name" >> "$CASE_LOG"
     [ "$FAIL_AT" != "$name" ] || return 1
     case "$name" in
+        plan_in_place_update)
+            if [ -n "${STUB_STEP2_PLAN_OUTPUT:-}" ]; then
+                STUB_PLAN_OUTPUT="$STUB_STEP2_PLAN_OUTPUT" real_plan_in_place_update "$@"
+            fi
+            ;;
         import_certificate)
             echo 'arn:aws:acm:ap-northeast-1:000000000000:certificate/stub' > "$CERT_TEMP_DIR/certificate-arn"
             ;;
@@ -367,6 +372,7 @@ if [ -z "$SUITE_FILTER" ] || [[ "$SUITE" == *"$SUITE_FILTER"* ]]; then
     cp "$SCRIPT_DIR/../$SUITE/"*.crn "$runner_dir/"
     overrides="with_account_creds generate_certificate import_certificate assert_updated_listener assert_listener_gone assert_load_balancer_gone assert_target_group_gone delete_certificate_with_retries plan_in_place_update"
     # Preserve literal profile expansions when replacing authentication checks.
+    # Retain the real step2 plan under an alias for fixture-driven scenarios.
     # shellcheck disable=SC2016
     awk -v overrides="$overrides" '
         BEGIN {
@@ -379,6 +385,10 @@ if [ -z "$SUITE_FILTER" ] || [[ "$SUITE" == *"$SUITE_FILTER"* ]]; then
             if (name in replace) {
                 if (name == "with_account_creds") print name "() { \"$@\"; }"
                 else print name "() { stub_dependency " name " \"$@\"; }"
+                if (name == "plan_in_place_update") {
+                    print "real_" $0
+                    next
+                }
                 skipping = 1
                 next
             }
@@ -391,6 +401,7 @@ if [ -z "$SUITE_FILTER" ] || [[ "$SUITE" == *"$SUITE_FILTER"* ]]; then
 
     scenarios="none registration init apply plan release injection swap destroy plan_in_place_update assert_updated_listener generate_certificate import_certificate certificate_delayed"
     scenarios="$scenarios plan_known_4469 plan_known_4469_reordered plan_unexpected_diff plan_other_attribute plan_two_resources"
+    scenarios="$scenarios step2_real_plan step2_default_removal step2_extra_change step2_no_header"
     for FAIL_AT in $scenarios; do
         [ -z "$SCENARIO_FILTER" ] || [ "$FAIL_AT" = "$SCENARIO_FILTER" ] || continue
         export FAIL_AT
@@ -404,6 +415,10 @@ if [ -z "$SUITE_FILTER" ] || [[ "$SUITE" == *"$SUITE_FILTER"* ]]; then
         expected_destroy=1
         case "$FAIL_AT" in
             none|certificate_delayed|plan_known_4469|plan_known_4469_reordered) expected_failed=0 ;;
+            step2_*)
+                expected_plans=3
+                [ "$FAIL_AT" != step2_real_plan ] || expected_failed=0
+                ;;
             injection|registration|generate_certificate|import_certificate)
                 expected_plans=0; expected_applies=0; expected_destroy=0 ;;
             apply) expected_failed=$expected_applies ;;
@@ -411,6 +426,39 @@ if [ -z "$SUITE_FILTER" ] || [[ "$SUITE" == *"$SUITE_FILTER"* ]]; then
             destroy) expected_destroy=3 ;;
         esac
         case "$FAIL_AT" in
+            step2_*)
+                cat > "$CASE_DIR/step2-plan" <<'PLAN'
+Execution Plan:
+
+  ~ awscc.elasticloadbalancingv2.LoadBalancer alb
+      load_balancer_attributes:
+        ~ {value: '120' → '180', # (1 unchanged field hidden)}
+      # (7 unchanged attributes hidden)
+        │
+        └─ ~ awscc.elasticloadbalancingv2.Listener awscc_elasticloadbalancingv2_listener_02111389
+              ssl_policy: 'ELBSecurityPolicy-TLS13-1-2-2021-06' → 'ELBSecurityPolicy-TLS13-1-2-Res-2021-06'
+              # (5 unchanged attributes hidden)
+              │
+              └─ ~ awscc.elasticloadbalancingv2.TargetGroup target_group
+                    target_group_attributes:
+                      ~ {value: '60' → '90', # (1 unchanged field hidden)}
+                    # (8 unchanged attributes hidden)
+
+Plan: 0 to add, 3 to change, 0 to destroy.
+PLAN
+                awk -v scenario="$FAIL_AT" '
+                    scenario == "step2_no_header" && $0 == "Execution Plan:" { sub(/$/, " ") }
+                    { print }
+                    (scenario == "step2_default_removal" || scenario == "step2_no_header") &&
+                        $0 == "        ~ {value: \047120\047 → \047180\047, # (1 unchanged field hidden)}" {
+                        print "        - {key: \047routing.http2.enabled\047, value: \047true\047}"
+                    }
+                    scenario == "step2_extra_change" && /^              ssl_policy:/ {
+                        print "              listener_attributes: \047x\047 → \047y\047"
+                    }
+                ' "$CASE_DIR/step2-plan" > "$CASE_DIR/step2-plan-output"
+                export STUB_STEP2_PLAN_OUTPUT="$CASE_DIR/step2-plan-output"
+                ;;
             plan_known_4469|plan_known_4469_reordered|plan_unexpected_diff|plan_two_resources)
                 cat > "$CASE_DIR/known-plan" <<'PLAN'
 Refreshing state...
@@ -462,13 +510,19 @@ PLAN
         esac
         status=0
         bash "$runner_dir/run.sh" > "$CASE_DIR/output" 2>&1 || status=$?
-        unset STUB_PLAN_OUTPUT
+        unset STUB_PLAN_OUTPUT STUB_STEP2_PLAN_OUTPUT
         expected_status=1
         [ "$expected_failed" -ne 0 ] || expected_status=0
         [ "$status" -eq "$expected_status" ] || fail "expected exit $expected_status, got $status"
         grep -Eq "^(Total|Results): [0-9]+ passed, $expected_failed failed$" "$CASE_DIR/output" ||
             fail "missing summary or incorrect failure count"
         case "$FAIL_AT" in
+            plan_in_place_update|step2_*)
+                expected_step=FAIL
+                [ "$FAIL_AT" != step2_real_plan ] || expected_step=OK
+                grep -Eq "^  step2: plan in-place listener, ALB and target group updates[[:space:]]+$expected_step$" "$CASE_DIR/output" ||
+                    fail "expected named step2 plan step to $expected_step"
+                ;;
             plan_known_4469|plan_known_4469_reordered)
                 [ "$(grep -Ec '^  plan-verify[[:space:]]+OK \(known failure only: carina#4469\)$' "$CASE_DIR/output" || true)" -eq 2 ] ||
                     fail "expected both plan-verify steps to accept only the known carina#4469 diff"
