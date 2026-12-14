@@ -142,7 +142,8 @@ plan_verify() {
 }
 
 # Require exactly three in-place updates: listener ssl_policy, ALB idle timeout,
-# and target group deregistration delay. Reject replacements and extra changes.
+# and target group deregistration delay. Reject replacements, removals, and extra
+# changes except the known carina#4469 client_secret addition.
 # Measured in ap-northeast-1 on 2026-12-13 with carina v0.19.0: dependent
 # resources render under └─; unchanged keys of a changed list element are hidden.
 plan_in_place_update() {
@@ -189,6 +190,33 @@ plan_in_place_update() {
 
     if ! grep -Fxq 'Plan: 0 to add, 3 to change, 0 to destroy.' <<< "$output"; then
         echo "Expected exactly three in-place updates in the plan summary:" >&2
+        echo "$output" >&2
+        return 1
+    fi
+
+    local unexpected_lines
+    unexpected_lines=$(
+        awk '
+            $0 == "Execution Plan:" { in_plan = 1; next }
+            in_plan { print }
+        ' <<< "$output" |
+            sed -E 's/^[[:space:]]*((│|├|└|─)[[:space:]]*)*//' |
+            awk '
+                $0 == "~ {value: \047120\047 → \047180\047, # (1 unchanged field hidden)}" ||
+                $0 == "~ {value: \04760\047 → \04790\047, # (1 unchanged field hidden)}" { next }
+                /^-/ { print; next }
+                /^\+/ && $0 != "+ client_secret: (secret)" { print; next }
+                /^~/ &&
+                    $0 != "~ awscc.elasticloadbalancingv2.LoadBalancer alb" &&
+                    $0 != "~ awscc.elasticloadbalancingv2.TargetGroup target_group" &&
+                    $0 !~ /^~ awscc\.elasticloadbalancingv2\.Listener [A-Za-z0-9_]+$/ &&
+                    $0 != "~ {" { print; next }
+                /→/ && $0 != "ssl_policy: \047ELBSecurityPolicy-TLS13-1-2-2021-06\047 → \047ELBSecurityPolicy-TLS13-1-2-Res-2021-06\047" { print }
+            '
+    )
+    if [ -n "$unexpected_lines" ]; then
+        echo "Plan contained unexpected change line(s):" >&2
+        echo "$unexpected_lines" >&2
         echo "$output" >&2
         return 1
     fi
