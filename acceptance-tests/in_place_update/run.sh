@@ -3,6 +3,7 @@
 #
 # Usage:
 #   env AWS_PROFILE="<profile>" ./run.sh [filter]
+#   CARINA_PREVIOUS_RELEASE=1 uses the previous release for the initial apply.
 #
 # Tests:
 #   logs_log_group                     - Change retention_in_days (7 -> 14)
@@ -36,6 +37,10 @@ FILTER="${1:-}"
 
 source "$SCRIPT_DIR/../shared/_helpers.sh"
 
+if carina_previous_release_enabled; then
+    carina_previous_release_prepare "$PROJECT_ROOT" carina-provider-awscc || exit 1
+fi
+
 TOTAL_PASSED=0
 TOTAL_FAILED=0
 
@@ -43,6 +48,20 @@ TOTAL_FAILED=0
 ACTIVE_WORK_DIR=""
 ACTIVE_STEP1=""
 ACTIVE_STEP2=""
+ACTIVE_PREVIOUS_RELEASE=0
+
+with_cleanup_release() {
+    if [ "$ACTIVE_PREVIOUS_RELEASE" = 1 ]; then
+        local CARINA_BIN="$CARINA_PREVIOUS_BIN"
+        local _TEST_AWSCC_WASM="$CARINA_PREVIOUS_PROVIDER_WASM"
+        local PROVIDER_VERSION="$CARINA_PREVIOUS_PROVIDER_VERSION"
+    fi
+    "$@"
+}
+
+if carina_previous_release_enabled; then
+    trap 'with_cleanup_release cleanup' EXIT
+fi
 
 # Swap a step config into the single carina target directory.
 # Args: source_crn work_dir
@@ -60,6 +79,9 @@ signal_cleanup() {
         echo ""
         echo "Interrupted. Cleaning up resources..."
         swap_crn "$ACTIVE_STEP2" "$ACTIVE_WORK_DIR"
+        if carina_previous_release_enabled; then
+            (cd "$ACTIVE_WORK_DIR" && "$CARINA_BIN" init . >/dev/null 2>&1)
+        fi
         cd "$ACTIVE_WORK_DIR" && "$CARINA_BIN" destroy --auto-approve . 2>&1
         swap_crn "$ACTIVE_STEP1" "$ACTIVE_WORK_DIR"
         cd "$ACTIVE_WORK_DIR" && "$CARINA_BIN" destroy --auto-approve . 2>&1
@@ -73,7 +95,7 @@ signal_cleanup() {
     exit 1
 }
 
-trap signal_cleanup INT TERM
+trap 'with_cleanup_release signal_cleanup' INT TERM
 
 run_step() {
     local work_dir="$1"
@@ -81,9 +103,10 @@ run_step() {
     local command="$3"
     local source_crn="$4"
     local extra_args="${5:-}"
+    local command_bin="${6:-$CARINA_BIN}"
 
     printf "  %-55s " "$description"
-    if ! swap_crn "$source_crn" "$work_dir"; then
+    if ! with_cleanup_release swap_crn "$source_crn" "$work_dir"; then
         echo "FAIL"
         echo "  ERROR: could not install or initialize $source_crn"
         TOTAL_FAILED=$((TOTAL_FAILED + 1))
@@ -91,7 +114,7 @@ run_step() {
     fi
 
     local output
-    if output=$(cd "$work_dir" && "$CARINA_BIN" $command $extra_args . 2>&1); then
+    if output=$(cd "$work_dir" && "$command_bin" $command $extra_args . 2>&1); then
         echo "OK"
         TOTAL_PASSED=$((TOTAL_PASSED + 1))
         return 0
@@ -188,6 +211,11 @@ destroy_work_dir() {
     local any_success=false
     local swap_failed=0
 
+    if [ "$ACTIVE_PREVIOUS_RELEASE" = 1 ]; then
+        carina_use_provider_build "$work_dir" "$_TEST_AWSCC_WASM" "$PROVIDER_VERSION" awscc &&
+            (cd "$work_dir" && "$CARINA_BIN" init . >/dev/null 2>&1) || return 1
+    fi
+
     # Disable set -e to ensure all destroy attempts run
     set +e
     echo "  Cleanup: destroying resources..."
@@ -244,6 +272,25 @@ run_test() {
     fi
     rm -rf "$injected_dir"
 
+    # Initialize step 1 with the same release that will apply it. In normal
+    # mode, run_step keeps the existing swap_crn/prepare_work_dir flow.
+    local step1_bin="$CARINA_BIN"
+    local step1_description="step1: apply initial"
+    ACTIVE_PREVIOUS_RELEASE=0
+    if carina_previous_release_enabled; then
+        ACTIVE_PREVIOUS_RELEASE=1
+        step1_bin="$CARINA_PREVIOUS_BIN"
+        step1_description="step1: apply initial (previous release $CARINA_PREVIOUS_CARINA_TAG)"
+        if ! carina_use_provider_build "$work_dir" "$CARINA_PREVIOUS_PROVIDER_WASM" "$CARINA_PREVIOUS_PROVIDER_VERSION" awscc ||
+           ! (cd "$work_dir" && "$step1_bin" init . >/dev/null); then
+            echo "  step0: init                                             FAIL"
+            TOTAL_FAILED=$((TOTAL_FAILED + 1))
+            release_acceptance_work_dir "$work_dir" || true
+            ACTIVE_WORK_DIR=""
+            return 1
+        fi
+    fi
+
     # Register for signal cleanup
     ACTIVE_WORK_DIR="$work_dir"
     ACTIVE_STEP1="$step1"
@@ -253,14 +300,36 @@ run_test() {
     echo ""
 
     # Step 1: Apply initial config
-    if ! run_step "$work_dir" "step1: apply initial" "apply" "$step1" "--auto-approve"; then
-        cleanup_registered_work_dir \
+    local step1_status=0
+    run_step "$work_dir" "$step1_description" "apply" "$step1" "--auto-approve" "$step1_bin" || step1_status=$?
+    if carina_previous_release_enabled; then
+        if [ "$step1_status" -eq 0 ]; then
+            echo "  state format version after previous apply: $(carina_state_format_version "$work_dir")"
+        fi
+        # Keep cleanup on the previous release until the candidate is initialized.
+        # TODO: measure whether init needs a flag when the provider source changes.
+        if ! carina_use_provider_build "$work_dir" "$_TEST_AWSCC_WASM" "$PROVIDER_VERSION" awscc ||
+           ! (cd "$work_dir" && "$CARINA_BIN" init . >/dev/null); then
+            echo "  step1: candidate re-init                                FAIL"
+            TOTAL_FAILED=$((TOTAL_FAILED + 1))
+            step1_status=1
+        else
+            ACTIVE_PREVIOUS_RELEASE=0
+        fi
+    fi
+    if [ "$step1_status" -ne 0 ]; then
+        with_cleanup_release cleanup_registered_work_dir \
             "$work_dir" destroy_work_dir "$step2" "$step1" || true
         return 1
     fi
 
     # Step 1b: Plan-verify initial state
-    if ! run_plan_verify "$work_dir" "step1: plan-verify initial" "$step1"; then
+    local plan_verify_status=0
+    run_plan_verify "$work_dir" "step1: plan-verify initial" "$step1" || plan_verify_status=$?
+    if carina_previous_release_enabled; then
+        echo "  state format version after candidate plan: $(carina_state_format_version "$work_dir")"
+    fi
+    if [ "$plan_verify_status" -ne 0 ]; then
         cleanup_registered_work_dir \
             "$work_dir" destroy_work_dir "$step2" "$step1" || true
         return 1
@@ -278,6 +347,9 @@ run_test() {
         cleanup_registered_work_dir \
             "$work_dir" destroy_work_dir "$step2" "$step1" || true
         return 1
+    fi
+    if carina_previous_release_enabled; then
+        echo "  state format version after candidate apply: $(carina_state_format_version "$work_dir")"
     fi
 
     # Capture identifiers after step 2

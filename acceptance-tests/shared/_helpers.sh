@@ -22,6 +22,7 @@ PROJECT_ROOT="$(cd "$HELPERS_DIR/../.." && pwd)"
 # Registry/state helpers are kept in a side-effect-free shared file so the
 # top-level runner can use them without inheriting this file's EXIT trap.
 source "$HELPERS_DIR/_run_registry.sh"
+source "$HELPERS_DIR/_previous_release.sh"
 
 # Resolve the carina-rs sibling base through the canonical .git directory so
 # linked worktrees and main checkouts both produce the same path.
@@ -164,6 +165,14 @@ cleanup() {
        compgen -G "$ACTIVE_WORK_DIR/*.crn" > /dev/null; then
         echo "  Cleanup: destroying resources..."
         cd "$ACTIVE_WORK_DIR"
+        if carina_previous_release_enabled; then
+            carina_use_provider_build "$ACTIVE_WORK_DIR" "$_TEST_AWSCC_WASM" "$PROVIDER_VERSION" awscc || true
+            if declare -F with_account_creds >/dev/null; then
+                with_account_creds "$CARINA_BIN" init . >/dev/null 2>&1 || true
+            else
+                "$CARINA_BIN" init . >/dev/null 2>&1 || true
+            fi
+        fi
         if declare -F with_account_creds >/dev/null; then
             with_account_creds "$CARINA_BIN" destroy --auto-approve . 2>/dev/null || true
             with_account_creds "$CARINA_BIN" destroy --auto-approve . 2>/dev/null || true
