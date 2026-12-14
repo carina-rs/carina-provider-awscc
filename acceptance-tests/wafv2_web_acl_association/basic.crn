@@ -1,0 +1,100 @@
+# WAFv2 WebACLAssociation - Basic test
+#
+# Tests: associating a REGIONAL web ACL with an internal application load
+#        balancer. The ALB is the cheapest association target this provider
+#        can create.
+
+provider awscc {
+  region = awscc.Region.ap_northeast_1
+}
+
+let vpc = awscc.ec2.Vpc {
+  cidr_block           = '10.24.0.0/16'
+  enable_dns_support   = true
+  enable_dns_hostnames = true
+
+  tags = {
+    Environment = 'acceptance-test'
+  }
+}
+
+let subnet_a = awscc.ec2.Subnet {
+  vpc_id            = vpc.vpc_id
+  cidr_block        = '10.24.1.0/24'
+  availability_zone = 'ap-northeast-1a'
+
+  tags = {
+    Environment = 'acceptance-test'
+  }
+}
+
+let subnet_c = awscc.ec2.Subnet {
+  vpc_id            = vpc.vpc_id
+  cidr_block        = '10.24.2.0/24'
+  availability_zone = 'ap-northeast-1c'
+
+  tags = {
+    Environment = 'acceptance-test'
+  }
+}
+
+let alb_sg = awscc.ec2.SecurityGroup {
+  vpc_id            = vpc.vpc_id
+  group_description = 'Acceptance test WAF association ALB security group'
+
+  security_group_ingress {
+    ip_protocol = tcp
+    from_port   = 80
+    to_port     = 80
+    cidr_ip     = '10.24.0.0/16'
+    description = 'Allow VPC HTTP'
+  }
+
+  security_group_egress {
+    ip_protocol = all
+    cidr_ip     = '10.24.0.0/16'
+    description = 'Allow VPC egress'
+  }
+
+  tags = {
+    Environment = 'acceptance-test'
+  }
+}
+
+let alb = awscc.elasticloadbalancingv2.LoadBalancer {
+  name            = 'carina-acc-test-waf-alb'
+  type            = application
+  scheme          = internal
+  ip_address_type = ipv4
+  subnets         = [subnet_a.subnet_id, subnet_c.subnet_id]
+  security_groups = [alb_sg.group_id]
+
+  tags = {
+    Environment = 'acceptance-test'
+  }
+}
+
+let web_acl = awscc.wafv2.WebAcl {
+  name        = 'carina-acc-test-web-acl-assoc'
+  description = 'Carina acceptance test web ACL for association'
+  scope       = regional
+
+  default_action = {
+    allow = {}
+  }
+
+  visibility_config = {
+    cloud_watch_metrics_enabled = false
+    metric_name                 = 'carinaAccTestWebAclAssoc'
+    sampled_requests_enabled    = false
+  }
+
+  tags = {
+    Environment = 'acceptance-test'
+  }
+}
+
+awscc.wafv2.WebAclAssociation {
+  resource_arn = alb.load_balancer_arn
+  web_acl_arn  = web_acl.arn
+}
