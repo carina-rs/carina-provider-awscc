@@ -305,6 +305,8 @@ git clone -q "$registry_clone_source" "$renamed_clone"
 cp "$RUN_TESTS" "$renamed_clone/acceptance-tests/run-tests.sh"
 cp "$SHARED_DIR/_helpers.sh" \
     "$renamed_clone/acceptance-tests/shared/_helpers.sh"
+cp "$SHARED_DIR/_previous_release.sh" \
+    "$renamed_clone/acceptance-tests/shared/_previous_release.sh"
 cp "$SHARED_DIR/_run_registry.sh" \
     "$renamed_clone/acceptance-tests/shared/_run_registry.sh"
 cp "$SHARED_DIR/_provider_env.sh" \
@@ -398,6 +400,7 @@ mkdir -p "$standalone_root/acceptance-tests/shared" \
     "$standalone_root/acceptance-tests/sample" "$standalone_root/bin"
 cp "$RUN_TESTS" "$standalone_root/acceptance-tests/run-tests.sh"
 cp "$SHARED_DIR/_run_registry.sh" "$standalone_root/acceptance-tests/shared/_run_registry.sh"
+cp "$SHARED_DIR/_previous_release.sh" "$standalone_root/acceptance-tests/shared/_previous_release.sh"
 cp "$SHARED_DIR/_provider_env.sh" "$standalone_root/acceptance-tests/shared/_provider_env.sh"
 printf '%s\n' 'version = "0.0.0"' > "$standalone_root/Cargo.toml"
 printf '%s\n' 'provider awscc {' '}' \

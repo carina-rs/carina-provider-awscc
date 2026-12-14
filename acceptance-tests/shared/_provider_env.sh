@@ -54,18 +54,24 @@ resolve_provider_wasm_path() {
 }
 
 export_local_provider_trust() {
-    local accepted_source=""
+    local variable_name configured_path
+    local accepted_sources=""
     local grants=""
 
-    resolve_provider_wasm_path _TEST_AWSCC_WASM || return 1
+    for variable_name in _TEST_AWSCC_WASM CARINA_PREVIOUS_PROVIDER_WASM; do
+        resolve_provider_wasm_path "$variable_name" || return 1
+    done
 
-    if [ -n "${_TEST_AWSCC_WASM:-}" ]; then
-        grants="$_TEST_AWSCC_WASM=aws"
-        accepted_source="file://$_TEST_AWSCC_WASM"
-    fi
+    for variable_name in _TEST_AWSCC_WASM CARINA_PREVIOUS_PROVIDER_WASM; do
+        configured_path="${!variable_name:-}"
+        if [ -n "$configured_path" ]; then
+            grants="${grants:+$grants:}$configured_path=aws"
+            accepted_sources="${accepted_sources:+$accepted_sources,}file://$configured_path"
+        fi
+    done
 
     CARINA_TRUST_LOCAL_PROVIDER="${_TEST_OPERATOR_TRUST_LOCAL_PROVIDER}${_TEST_OPERATOR_TRUST_LOCAL_PROVIDER:+:}$grants"
-    CARINA_ACCEPT_EGRESS="${_TEST_OPERATOR_ACCEPT_EGRESS}${_TEST_OPERATOR_ACCEPT_EGRESS:+,}$accepted_source"
+    CARINA_ACCEPT_EGRESS="${_TEST_OPERATOR_ACCEPT_EGRESS}${_TEST_OPERATOR_ACCEPT_EGRESS:+,}$accepted_sources"
     export CARINA_ACCEPT_EGRESS CARINA_TRUST_LOCAL_PROVIDER
 }
 
