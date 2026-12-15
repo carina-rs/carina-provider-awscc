@@ -153,7 +153,7 @@ arg_after() {
     return 1
 }
 
-with_account_creds() {
+with_account_profile() {
     shift
     local command="$*"
     echo "$command" >> "$COMMAND_LOG"

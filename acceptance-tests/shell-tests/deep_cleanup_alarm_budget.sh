@@ -70,7 +70,7 @@ BUDGET_ONE="carina-acc-test-monthly-cost"
 BUDGET_TWO="carina-acc-test-monthly-cost-stale"
 BUDGET_OUTSIDE_PREFIX="old budget"
 
-with_account_creds() {
+with_account_profile() {
     shift
     local command="$*"
     echo "$command" >> "$COMMAND_LOG"

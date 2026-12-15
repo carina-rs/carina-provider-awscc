@@ -43,7 +43,7 @@ extract_function() {
     ' "$RUN_TESTS_SH"
 }
 
-if extract_function deep_cleanup_scheduler | grep -F "with_account_creds" >/dev/null; then
+if extract_function deep_cleanup_scheduler | grep -F "with_account_profile" >/dev/null; then
     echo "FAIL: deep_cleanup_scheduler must route AWS calls through deep-cleanup helpers" >&2
     exit 1
 fi
@@ -67,7 +67,7 @@ DEFAULT_SCHEDULE="carina-acc-test-scheduler-default"
 REFRESH_SCHEDULE="carina-acc-test-refresh"
 RERENDER_SCHEDULE="carina-acc-test-rerender"
 
-with_account_creds() {
+with_account_profile() {
     shift
     local command="$*"
     echo "$command" >> "$COMMAND_LOG"

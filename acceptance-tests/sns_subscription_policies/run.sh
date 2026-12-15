@@ -41,20 +41,6 @@ FIFO_QUEUE_ARN=""
 FIFO_DLQ_URL=""
 FIFO_DLQ_ARN=""
 
-with_account_creds() {
-    local profile="${AWS_PROFILE:-}"
-    if [ -z "$profile" ]; then
-        echo "ERROR: AWS_PROFILE is not set; cannot resolve credentials" >&2
-        return 1
-    fi
-
-    (
-        # Inherited static keys must not override the selected account profile.
-        unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_SECURITY_TOKEN
-        AWS_PROFILE="$profile" "$@"
-    )
-}
-
 run_with_timeout() {
     local seconds="$1"
     shift
@@ -87,7 +73,7 @@ run_step() {
 }
 
 resolve_account_id() {
-    with_account_creds aws sts get-caller-identity \
+    with_account_profile "$AWS_PROFILE" aws sts get-caller-identity \
         --region "$REGION" --query Account --output text > "$RUN_TEMP_DIR/account-id"
 }
 
@@ -99,20 +85,20 @@ create_queue() {
     local queue_arn
 
     if [ "$kind" = "fifo" ]; then
-        queue_url=$(with_account_creds aws sqs create-queue \
+        queue_url=$(with_account_profile "$AWS_PROFILE" aws sqs create-queue \
             --region "$REGION" \
             --queue-name "$queue_name" \
             --attributes '{"FifoQueue":"true","ContentBasedDeduplication":"true"}' \
             --query QueueUrl --output text) || return 1
     else
-        queue_url=$(with_account_creds aws sqs create-queue \
+        queue_url=$(with_account_profile "$AWS_PROFILE" aws sqs create-queue \
             --region "$REGION" \
             --queue-name "$queue_name" \
             --query QueueUrl --output text) || return 1
     fi
     printf '%s\n' "$queue_url" > "$RUN_TEMP_DIR/$output_prefix.url"
 
-    queue_arn=$(with_account_creds aws sqs get-queue-attributes \
+    queue_arn=$(with_account_profile "$AWS_PROFILE" aws sqs get-queue-attributes \
         --region "$REGION" \
         --queue-url "$queue_url" \
         --attribute-names QueueArn \
@@ -174,7 +160,7 @@ set_sns_queue_policy() {
         }') || return 1
     attributes=$(jq -nc --arg policy "$policy" '{Policy: $policy}') || return 1
 
-    with_account_creds aws sqs set-queue-attributes \
+    with_account_profile "$AWS_PROFILE" aws sqs set-queue-attributes \
         --region "$REGION" --queue-url "$queue_url" --attributes "$attributes"
 }
 
@@ -228,17 +214,17 @@ install_config() {
 
 carina_init() {
     cd "$ACTIVE_WORK_DIR"
-    with_account_creds run_with_timeout 600 "$CARINA_BIN" init .
+    run_with_timeout 600 "$CARINA_BIN" init .
 }
 
 carina_apply() {
     cd "$ACTIVE_WORK_DIR"
-    with_account_creds run_with_timeout 900 "$CARINA_BIN" apply --auto-approve .
+    run_with_timeout 900 "$CARINA_BIN" apply --auto-approve .
 }
 
 carina_destroy() {
     cd "$ACTIVE_WORK_DIR"
-    with_account_creds run_with_timeout 900 "$CARINA_BIN" destroy --auto-approve .
+    run_with_timeout 900 "$CARINA_BIN" destroy --auto-approve .
 }
 
 plan_verify() {
@@ -248,7 +234,7 @@ plan_verify() {
     local output
     local rc=0
     output=$(cd "$ACTIVE_WORK_DIR" && \
-        with_account_creds run_with_timeout 600 \
+        run_with_timeout 600 \
             "$CARINA_BIN" plan --detailed-exitcode . 2>&1) || rc=$?
 
     if [ "$rc" -eq 0 ]; then
@@ -273,7 +259,7 @@ delete_queue_by_name() {
     local output
     local queue_url
 
-    if output=$(with_account_creds aws sqs get-queue-url \
+    if output=$(with_account_profile "$AWS_PROFILE" aws sqs get-queue-url \
         --region "$REGION" --queue-name "$queue_name" \
         --query QueueUrl --output text 2>&1); then
         queue_url="$output"
@@ -285,7 +271,7 @@ delete_queue_by_name() {
         return 1
     fi
 
-    with_account_creds aws sqs delete-queue \
+    with_account_profile "$AWS_PROFILE" aws sqs delete-queue \
         --region "$REGION" --queue-url "$queue_url"
 }
 
@@ -302,7 +288,7 @@ queue_exists() {
     local queue_name="$1"
     local output
 
-    if output=$(with_account_creds aws sqs get-queue-url \
+    if output=$(with_account_profile "$AWS_PROFILE" aws sqs get-queue-url \
         --region "$REGION" --queue-name "$queue_name" \
         --query QueueUrl --output text 2>&1); then
         return 0
@@ -350,7 +336,7 @@ assert_topics_gone() {
     local topics
 
     for attempt in $(seq 1 12); do
-        topics=$(with_account_creds aws sns list-topics \
+        topics=$(with_account_profile "$AWS_PROFILE" aws sns list-topics \
             --region "$REGION" --output json) || return 1
         if ! jq -e \
             --arg standard "$STANDARD_TOPIC_ARN" \
@@ -371,12 +357,12 @@ unsubscribe_topic() {
     local subscriptions
     local subscription_arn
 
-    subscriptions=$(with_account_creds aws sns list-subscriptions-by-topic \
+    subscriptions=$(with_account_profile "$AWS_PROFILE" aws sns list-subscriptions-by-topic \
         --region "$REGION" --topic-arn "$topic_arn" --output json 2>/dev/null) || return 0
     while IFS= read -r subscription_arn; do
         [ -n "$subscription_arn" ] || continue
         [ "$subscription_arn" = "PendingConfirmation" ] && continue
-        with_account_creds aws sns unsubscribe \
+        with_account_profile "$AWS_PROFILE" aws sns unsubscribe \
             --region "$REGION" --subscription-arn "$subscription_arn" || return 1
     done < <(jq -r '.Subscriptions[]?.SubscriptionArn' <<< "$subscriptions")
 }
@@ -390,15 +376,15 @@ force_cleanup_topics() {
     # ArchivePolicy was measured to block topic deletion. This is only a
     # last-resort cleanup for these dedicated acceptance resources; the test's
     # normal path removes it through step3 and verifies the resulting plan.
-    with_account_creds aws sns set-topic-attributes \
+    with_account_profile "$AWS_PROFILE" aws sns set-topic-attributes \
         --region "$REGION" \
         --topic-arn "$FIFO_TOPIC_ARN" \
         --attribute-name ArchivePolicy \
         --attribute-value '{}' >/dev/null 2>&1 || true
 
-    with_account_creds aws sns delete-topic \
+    with_account_profile "$AWS_PROFILE" aws sns delete-topic \
         --region "$REGION" --topic-arn "$STANDARD_TOPIC_ARN" >/dev/null 2>&1 || true
-    with_account_creds aws sns delete-topic \
+    with_account_profile "$AWS_PROFILE" aws sns delete-topic \
         --region "$REGION" --topic-arn "$FIFO_TOPIC_ARN" >/dev/null 2>&1 || true
 
     assert_topics_gone || failed=1

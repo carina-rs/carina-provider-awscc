@@ -2,6 +2,7 @@
 # Test local-provider trust and egress consent setup without invoking carina or AWS.
 
 set -euo pipefail
+unset AWS_PROFILE AWS_DEFAULT_PROFILE
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"

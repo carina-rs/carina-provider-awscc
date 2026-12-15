@@ -31,19 +31,6 @@ CERT_TEMP_DIR=""
 CERTIFICATE_ARN=""
 LISTENER_ARN=""
 
-with_account_creds() {
-    local account="${AWS_PROFILE:-}"
-    if [ -z "$account" ]; then
-        echo "ERROR: AWS_PROFILE is not set; cannot resolve credentials" >&2
-        return 1
-    fi
-    (
-        # Inherited static keys must not override the selected account profile.
-        unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_SECURITY_TOKEN
-        AWS_PROFILE="$account" "$@"
-    )
-}
-
 run_with_timeout() {
     local seconds="$1"
     shift
@@ -116,7 +103,7 @@ plan_verify() {
     printf "  %-55s " "plan-verify"
     local output
     local rc=0
-    output=$(cd "$work_dir" && with_account_creds run_with_timeout 600 "$CARINA_BIN" plan --detailed-exitcode . 2>&1) || rc=$?
+    output=$(cd "$work_dir" && run_with_timeout 600 "$CARINA_BIN" plan --detailed-exitcode . 2>&1) || rc=$?
 
     if [ "$rc" -eq 0 ]; then
         echo "OK"
@@ -149,7 +136,7 @@ plan_verify() {
 plan_in_place_update() {
     local output
     local rc=0
-    output=$(cd "$ACTIVE_WORK_DIR" && with_account_creds run_with_timeout 600 "$CARINA_BIN" plan --detailed-exitcode . 2>&1) || rc=$?
+    output=$(cd "$ACTIVE_WORK_DIR" && run_with_timeout 600 "$CARINA_BIN" plan --detailed-exitcode . 2>&1) || rc=$?
 
     if [ "$rc" -ne 2 ]; then
         echo "Expected a change plan with exit code 2, got $rc:" >&2
@@ -254,7 +241,7 @@ generate_certificate() {
 
 import_certificate() {
     local arn
-    with_account_creds aws acm import-certificate \
+    with_account_profile "$AWS_PROFILE" aws acm import-certificate \
         --region "$REGION" \
         --certificate "fileb://$CERT_TEMP_DIR/certificate.pem" \
         --private-key "fileb://$CERT_TEMP_DIR/private-key.pem" \
@@ -283,12 +270,12 @@ load_certificate_arn() {
 
 apply_listener() {
     cd "$ACTIVE_WORK_DIR"
-    with_account_creds run_with_timeout 900 "$CARINA_BIN" apply --auto-approve .
+    run_with_timeout 900 "$CARINA_BIN" apply --auto-approve .
 }
 
 destroy_listener() {
     cd "$ACTIVE_WORK_DIR"
-    with_account_creds run_with_timeout 900 "$CARINA_BIN" destroy --auto-approve .
+    run_with_timeout 900 "$CARINA_BIN" destroy --auto-approve .
 }
 
 assert_updated_listener() {
@@ -296,7 +283,7 @@ assert_updated_listener() {
     local listeners_json
     local listener_json
 
-    load_balancer_arn=$(with_account_creds aws elbv2 describe-load-balancers \
+    load_balancer_arn=$(with_account_profile "$AWS_PROFILE" aws elbv2 describe-load-balancers \
         --region "$REGION" --names "$LOAD_BALANCER_NAME" \
         --query 'LoadBalancers[0].LoadBalancerArn' --output text) || return 1
     if [ -z "$load_balancer_arn" ] || [ "$load_balancer_arn" = "None" ]; then
@@ -304,7 +291,7 @@ assert_updated_listener() {
         return 1
     fi
 
-    listeners_json=$(with_account_creds aws elbv2 describe-listeners \
+    listeners_json=$(with_account_profile "$AWS_PROFILE" aws elbv2 describe-listeners \
         --region "$REGION" --load-balancer-arn "$load_balancer_arn" \
         --output json) || return 1
     listener_json=$(jq -ce '[.Listeners[]? | select(.Port == 443)][0]' \
@@ -327,7 +314,7 @@ assert_updated_listener() {
 assert_listener_gone() {
     local output
     [ -n "$LISTENER_ARN" ] || return 1
-    if output=$(with_account_creds aws elbv2 describe-listeners \
+    if output=$(with_account_profile "$AWS_PROFILE" aws elbv2 describe-listeners \
         --region "$REGION" --listener-arns "$LISTENER_ARN" 2>&1); then
         return 1
     fi
@@ -340,7 +327,7 @@ assert_listener_gone() {
 
 assert_load_balancer_gone() {
     local resources
-    resources=$(with_account_creds aws elbv2 describe-load-balancers \
+    resources=$(with_account_profile "$AWS_PROFILE" aws elbv2 describe-load-balancers \
         --region "$REGION" --output json) || return 1
     ! jq -e --arg name "$LOAD_BALANCER_NAME" '
         .LoadBalancers[]? | select(.LoadBalancerName == $name)
@@ -349,7 +336,7 @@ assert_load_balancer_gone() {
 
 assert_target_group_gone() {
     local resources
-    resources=$(with_account_creds aws elbv2 describe-target-groups \
+    resources=$(with_account_profile "$AWS_PROFILE" aws elbv2 describe-target-groups \
         --region "$REGION" --output json) || return 1
     ! jq -e --arg name "$TARGET_GROUP_NAME" '
         .TargetGroups[]? | select(.TargetGroupName == $name)
@@ -359,7 +346,7 @@ assert_target_group_gone() {
 assert_certificate_gone() {
     local resources
     [ -n "$CERTIFICATE_ARN" ] || return 0
-    resources=$(with_account_creds aws acm list-certificates \
+    resources=$(with_account_profile "$AWS_PROFILE" aws acm list-certificates \
         --region "$REGION" --output json) || return 1
     ! jq -e --arg arn "$CERTIFICATE_ARN" '
         .CertificateSummaryList[]? | select(.CertificateArn == $arn)
@@ -389,7 +376,7 @@ delete_certificate_with_retries() {
 
     [ -n "$CERTIFICATE_ARN" ] || return 0
     for attempt in $(seq 1 12); do
-        if output=$(with_account_creds aws acm delete-certificate \
+        if output=$(with_account_profile "$AWS_PROFILE" aws acm delete-certificate \
             --region "$REGION" --certificate-arn "$CERTIFICATE_ARN" 2>&1); then
             return 0
         fi
@@ -417,8 +404,8 @@ cleanup() {
     if [ -n "$ACTIVE_WORK_DIR" ] && [ -d "$ACTIVE_WORK_DIR" ]; then
         echo ""
         echo "  Cleanup: destroying OIDC listener resources..."
-        (cd "$ACTIVE_WORK_DIR" && with_account_creds run_with_timeout 900 "$CARINA_BIN" destroy --auto-approve . 2>&1)
-        (cd "$ACTIVE_WORK_DIR" && with_account_creds run_with_timeout 900 "$CARINA_BIN" destroy --auto-approve . 2>&1)
+        (cd "$ACTIVE_WORK_DIR" && run_with_timeout 900 "$CARINA_BIN" destroy --auto-approve . 2>&1)
+        (cd "$ACTIVE_WORK_DIR" && run_with_timeout 900 "$CARINA_BIN" destroy --auto-approve . 2>&1)
     fi
 
     if [ -n "$CERTIFICATE_ARN" ]; then

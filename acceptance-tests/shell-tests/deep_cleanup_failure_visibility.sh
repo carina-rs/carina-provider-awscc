@@ -71,7 +71,7 @@ for guarded_fn in \
     deep_cleanup_sns
 do
     direct_calls_log="$WORK_DIR/direct-${guarded_fn}-aws-calls.log"
-    if extract_function "$guarded_fn" | grep -nF "with_account_creds" > "$direct_calls_log"; then
+    if extract_function "$guarded_fn" | grep -nF "with_account_profile" > "$direct_calls_log"; then
         echo "FAIL: $guarded_fn must route AWS calls through deep-cleanup helpers" >&2
         sed 's/^/  /' "$direct_calls_log" >&2
         exit 1
@@ -129,7 +129,7 @@ aws() {
     return 0
 }
 
-with_account_creds() {
+with_account_profile() {
     shift
     local command="$*"
     echo "$command" >> "$COMMAND_LOG"
@@ -302,7 +302,7 @@ chmod +x "$FAST_SUCCESS_BIN_DIR/sleep"
 export FAST_SUCCESS_TIMEOUT_SECONDS FAST_SUCCESS_TIMER_PID_FILE REAL_SLEEP_COMMAND
 
 # Exercise the production call shape: _deep_cleanup_delete captures a
-# with_account_creds subshell that invokes a waiter returning immediately.
+# with_account_profile subshell that invokes a waiter returning immediately.
 DEEP_CLEANUP_SUPPORTING_FAILURE_COUNT=0
 fast_success_started=$SECONDS
 PATH="$FAST_SUCCESS_BIN_DIR:$PATH" \

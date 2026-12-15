@@ -14,6 +14,7 @@ CERTIFICATE_ARN="arn:aws:acm:ap-northeast-1:000000000000:certificate/stub"
 REGION="ap-northeast-1"
 ACTIVE_WORK_DIR=""
 CERT_TEMP_DIR=""
+AWS_PROFILE=offline-test
 TOTAL_PASSED=0
 TOTAL_FAILED=0
 
@@ -25,7 +26,9 @@ awk '
 # shellcheck disable=SC1091
 source "$TEST_TMP/functions.sh"
 
-with_account_creds() {
+with_account_profile() {
+    [ "$1" = offline-test ] || return 64
+    shift
     case "$*" in
         'aws acm list-certificates '*)
             echo list >> "$CALL_LOG"

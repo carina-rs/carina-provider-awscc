@@ -63,7 +63,7 @@ TOPIC_ONE="arn:aws:sns:ap-northeast-1:123456789012:carina-acc-test-sns-topic"
 TOPIC_OUTSIDE_PREFIX="arn:aws:sns:ap-northeast-1:123456789012:shared-alerts"
 SCENARIO="success"
 
-with_account_creds() {
+with_account_profile() {
     shift
     local command="$*"
     echo "$command" >> "$COMMAND_LOG"

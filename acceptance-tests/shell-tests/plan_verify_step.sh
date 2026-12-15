@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Exercise the real plan verification helper with a local stub binary.
 set -euo pipefail
+unset AWS_PROFILE AWS_DEFAULT_PROFILE
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HELPERS_SH="$SCRIPT_DIR/../shared/_helpers.sh"

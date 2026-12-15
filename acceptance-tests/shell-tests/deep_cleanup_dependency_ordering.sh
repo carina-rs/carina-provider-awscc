@@ -572,7 +572,7 @@ ROUTE_TABLE_RESPONSE=$(jq -cn \
         ]
     }')
 
-with_account_creds() {
+with_account_profile() {
     shift
     local command="$*"
     echo "$command" >> "$COMMAND_LOG"
