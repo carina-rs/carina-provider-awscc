@@ -6,6 +6,13 @@ source "$(dirname "$0")/../../shared/_helpers.sh"
 echo "Test: decrypt() with KMS"
 echo ""
 
+# Ciphertext is bound to the carina-test-000 alias/carina-test key.
+# Other accounts fail with KMS denied access at plan time.
+if [ "${AWS_PROFILE:-}" != "carina-test-000" ]; then
+    echo "ERROR: decrypt_tag requires AWS_PROFILE=carina-test-000 (got '${AWS_PROFILE:-}'): ciphertext uses that account's alias/carina-test key" >&2
+    exit 1
+fi
+
 register_acceptance_work_dir "secret_env/decrypt_tag.crn" "$SCRIPT_DIR/decrypt_tag.crn" WORK_DIR
 ACTIVE_WORK_DIR="$WORK_DIR"
 cd "$WORK_DIR"
