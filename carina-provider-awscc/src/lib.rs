@@ -39,8 +39,6 @@ pub use provider::{
 };
 pub use sdk_config::BoundedSdkConfig;
 
-use std::collections::BTreeMap;
-
 #[cfg(test)]
 use indexmap::IndexMap;
 
@@ -269,18 +267,20 @@ impl ProviderFactory for AwsccProviderFactory {
 /// Configuration declaration owned by the aggregate provider schema witness.
 pub(crate) fn provider_config_schema() -> ValidatedConfigSchema {
     use carina_core::schema::AttributeType;
-    let mut types = BTreeMap::new();
-    types.insert("region".to_string(), crate::schemas::catalog::aws_region());
-    types.insert(
-        "allowed_account_ids".to_string(),
-        AttributeType::unordered_list(AttributeType::string()),
-    );
-    types.insert(
-        "forbidden_account_ids".to_string(),
-        AttributeType::unordered_list(AttributeType::string()),
-    );
-    types.insert("assume_role".to_string(), assume_role_attribute_type());
-    ValidatedConfigSchema::validate(types)
+
+    // Configuration is public; WASM credentials use the typed AWS host import.
+    ValidatedConfigSchema::builder()
+        .attribute("region", crate::schemas::catalog::aws_region())
+        .attribute(
+            "allowed_account_ids",
+            AttributeType::unordered_list(AttributeType::string()),
+        )
+        .attribute(
+            "forbidden_account_ids",
+            AttributeType::unordered_list(AttributeType::string()),
+        )
+        .attribute("assume_role", assume_role_attribute_type())
+        .build()
         .expect("AWSCC provider config schema must pass admission")
 }
 
@@ -475,6 +475,7 @@ impl Provider for AwsccProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use carina_core::parser::ProviderConfigValue;
 
     #[test]
     fn extract_provider_config_reads_both_lists() {
@@ -526,6 +527,33 @@ mod tests {
                 .expect("provider config types are Ref-free")),
             Some(carina_core::schema::Shape::List { .. })
         ));
+    }
+
+    #[test]
+    fn provider_config_attributes_are_public() {
+        let factory = AwsccProviderFactory;
+        let witness = factory.schema_witness();
+        let attributes = witness.config().parts();
+        assert_eq!(
+            attributes.keys().map(String::as_str).collect::<Vec<_>>(),
+            [
+                "allowed_account_ids",
+                "assume_role",
+                "forbidden_account_ids",
+                "region"
+            ]
+        );
+        for (name, attribute) in attributes {
+            assert_eq!(
+                attribute.secrecy(),
+                carina_core::schema::ConfigSecrecy::Public,
+                "AWSCC provider config attribute {name} must remain public"
+            );
+        }
+        assert!(
+            factory.credential_defaults().is_empty(),
+            "AWSCC credentials must continue to use the typed AWS host import"
+        );
     }
 
     #[test]
@@ -690,24 +718,28 @@ mod tests {
     #[test]
     fn validate_config_accepts_assume_role_in_allowed_account() {
         let factory = AwsccProviderFactory;
-        let mut attrs: ConfigurationAttributes<carina_core::resource::PublicValue> =
+        let mut attrs: ConfigurationAttributes<ProviderConfigValue> =
             ConfigurationAttributes::new();
         attrs.insert(
             "allowed_account_ids".to_string(),
-            carina_core::resource::PublicValue::admit(list_of(&["412038850359"]))
-                .expect("public fixture value"),
+            ProviderConfigValue::public(
+                carina_core::resource::PublicValue::admit(list_of(&["412038850359"]))
+                    .expect("public fixture value"),
+            ),
         );
         attrs.insert(
             "assume_role".to_string(),
-            carina_core::resource::PublicValue::admit(map_of(&[(
-                "role_arn",
-                Value::Concrete(ConcreteValue::String(
-                    "arn:aws:iam::412038850359:role/delegation"
-                        .to_string()
-                        .into(),
-                )),
-            )]))
-            .expect("public fixture value"),
+            ProviderConfigValue::public(
+                carina_core::resource::PublicValue::admit(map_of(&[(
+                    "role_arn",
+                    Value::Concrete(ConcreteValue::String(
+                        "arn:aws:iam::412038850359:role/delegation"
+                            .to_string()
+                            .into(),
+                    )),
+                )]))
+                .expect("public fixture value"),
+            ),
         );
         carina_core::executor::provider_ready::validate_and_canonicalize_provider_config(
             &factory,
@@ -720,24 +752,28 @@ mod tests {
     #[test]
     fn validate_config_rejects_assume_role_outside_allowed_account() {
         let factory = AwsccProviderFactory;
-        let mut attrs: ConfigurationAttributes<carina_core::resource::PublicValue> =
+        let mut attrs: ConfigurationAttributes<ProviderConfigValue> =
             ConfigurationAttributes::new();
         attrs.insert(
             "allowed_account_ids".to_string(),
-            carina_core::resource::PublicValue::admit(list_of(&["111111111111"]))
-                .expect("public fixture value"),
+            ProviderConfigValue::public(
+                carina_core::resource::PublicValue::admit(list_of(&["111111111111"]))
+                    .expect("public fixture value"),
+            ),
         );
         attrs.insert(
             "assume_role".to_string(),
-            carina_core::resource::PublicValue::admit(map_of(&[(
-                "role_arn",
-                Value::Concrete(ConcreteValue::String(
-                    "arn:aws:iam::412038850359:role/delegation"
-                        .to_string()
-                        .into(),
-                )),
-            )]))
-            .expect("public fixture value"),
+            ProviderConfigValue::public(
+                carina_core::resource::PublicValue::admit(map_of(&[(
+                    "role_arn",
+                    Value::Concrete(ConcreteValue::String(
+                        "arn:aws:iam::412038850359:role/delegation"
+                            .to_string()
+                            .into(),
+                    )),
+                )]))
+                .expect("public fixture value"),
+            ),
         );
         let err = carina_core::executor::provider_ready::validate_and_canonicalize_provider_config(
             &factory,
@@ -753,12 +789,14 @@ mod tests {
     #[test]
     fn validate_config_no_assume_role_is_noop() {
         let factory = AwsccProviderFactory;
-        let mut attrs: ConfigurationAttributes<carina_core::resource::PublicValue> =
+        let mut attrs: ConfigurationAttributes<ProviderConfigValue> =
             ConfigurationAttributes::new();
         attrs.insert(
             "allowed_account_ids".to_string(),
-            carina_core::resource::PublicValue::admit(list_of(&["412038850359"]))
-                .expect("public fixture value"),
+            ProviderConfigValue::public(
+                carina_core::resource::PublicValue::admit(list_of(&["412038850359"]))
+                    .expect("public fixture value"),
+            ),
         );
         carina_core::executor::provider_ready::validate_and_canonicalize_provider_config(
             &factory,

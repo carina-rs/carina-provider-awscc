@@ -6,7 +6,7 @@ use carina_core::provider::{
     ProviderFactory, collect_schemas, provider_custom_types_from_factories,
 };
 use carina_core::resource::{ConcreteValue, Value};
-use carina_core::schema::SchemaKind;
+use carina_core::schema::{ConfigSecrecy, SchemaKind};
 use carina_plugin_host::{WasmLoadNoticeSink, WasmProviderFactory};
 use carina_plugin_sdk::provider_schema_to_json;
 use carina_provider_awscc::AwsccProviderFactory;
@@ -47,6 +47,21 @@ async fn flow_log_integer_validator_dispatches_through_the_wasm_guest() {
         .expect("load AWSCC WASM component through the production host");
     let native = AwsccProviderFactory.schema_witness();
     let wasm = factory.schema_witness();
+    assert_eq!(
+        native.config().parts().keys().collect::<Vec<_>>(),
+        wasm.config().parts().keys().collect::<Vec<_>>()
+    );
+    for (name, attribute) in wasm.config().parts() {
+        assert_eq!(
+            attribute.secrecy(),
+            ConfigSecrecy::Public,
+            "AWSCC provider config attribute {name} must remain public across WASM"
+        );
+    }
+    assert!(
+        factory.credential_defaults().is_empty(),
+        "AWSCC must not declare credential defaults across WASM"
+    );
     assert!(native.assignability_edges().is_empty());
     assert_eq!(native.assignability_edges(), wasm.assignability_edges());
     let serialized = provider_schema_to_json(&wasm).expect("serialize loaded WASM witness");
