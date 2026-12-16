@@ -28,7 +28,7 @@ pub fn validate_account_against_lists(
         return Err(format!(
             "AWS account ID '{}' is not in the provider's allowed_account_ids {:?}. \
              Refusing to operate against this account. \
-             Check the AWS credentials in your environment.",
+             Check the AWS credentials in your environment, and assume_role.role_arn if the provider sets one.",
             account_id, allowed
         ));
     }
@@ -37,7 +37,7 @@ pub fn validate_account_against_lists(
         return Err(format!(
             "AWS account ID '{}' is listed in the provider's forbidden_account_ids {:?}. \
              Refusing to operate against this account. \
-             Check the AWS credentials in your environment.",
+             Check the AWS credentials in your environment, and assume_role.role_arn if the provider sets one.",
             account_id, forbidden
         ));
     }
@@ -62,31 +62,25 @@ mod tests {
 
     #[test]
     fn allowed_mismatch_is_err_naming_both() {
-        let allowed = vec!["111111111111".to_string()];
-        let err = validate_account_against_lists("222222222222", &allowed, &[]).unwrap_err();
-        // Error must name both expected list and actual account.
-        assert!(
-            err.contains("222222222222"),
-            "actual account missing: {err}"
-        );
-        assert!(err.contains("111111111111"), "allowed list missing: {err}");
-        assert!(
-            err.contains("allowed_account_ids"),
-            "kind label missing: {err}"
+        let allowed = vec!["111111111111".to_string(), "222222222222".to_string()];
+        let err = validate_account_against_lists("999999999999", &allowed, &[]).unwrap_err();
+        assert_eq!(
+            err,
+            "AWS account ID '999999999999' is not in the provider's allowed_account_ids [\"111111111111\", \"222222222222\"]. \
+             Refusing to operate against this account. \
+             Check the AWS credentials in your environment, and assume_role.role_arn if the provider sets one."
         );
     }
 
     #[test]
     fn forbidden_match_is_err_naming_both() {
-        let forbidden = vec!["999999999999".to_string()];
-        let err = validate_account_against_lists("999999999999", &[], &forbidden).unwrap_err();
-        assert!(
-            err.contains("999999999999"),
-            "actual account missing: {err}"
-        );
-        assert!(
-            err.contains("forbidden_account_ids"),
-            "kind label missing: {err}"
+        let forbidden = vec!["111111111111".to_string(), "222222222222".to_string()];
+        let err = validate_account_against_lists("222222222222", &[], &forbidden).unwrap_err();
+        assert_eq!(
+            err,
+            "AWS account ID '222222222222' is listed in the provider's forbidden_account_ids [\"111111111111\", \"222222222222\"]. \
+             Refusing to operate against this account. \
+             Check the AWS credentials in your environment, and assume_role.role_arn if the provider sets one."
         );
     }
 
