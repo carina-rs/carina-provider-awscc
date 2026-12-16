@@ -139,7 +139,7 @@ mod tests {
             .await
             .expect("desired-state normalization should succeed");
 
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             resources[0].get_attr("availability_zone"),
             Some(&Value::Concrete(ConcreteValue::String(
                 "ap-northeast-1a".to_string().into()
@@ -214,7 +214,7 @@ mod tests {
         .await
         .expect("state normalization should succeed");
 
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             current_states[&id].attributes.get("ip_protocol"),
             Some(&canonical),
             "provider state normalization must not downgrade CanonicalEnum to String"
@@ -314,7 +314,7 @@ mod tests {
         .await
         .expect("read-state hydration should succeed");
 
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             current_states[&id].attributes.get("subnet_id"),
             Some(&Value::Concrete(ConcreteValue::String(
                 "subnet-current".to_string().into()
@@ -390,7 +390,7 @@ mod tests {
         let current = current_states
             .get(&desired.id)
             .expect("normalized state should still exist");
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             current.attributes.get("name"),
             Some(&Value::Concrete(ConcreteValue::String(
                 "example.com".to_string().into()
@@ -648,7 +648,7 @@ mod tests {
         else {
             panic!("target object key format must retain its marker field");
         };
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             format,
             &IndexMap::from([("simple_prefix".to_string(), empty.to_snapshot())])
         );
@@ -724,14 +724,14 @@ mod tests {
         let Value::Concrete(ConcreteValue::Map(stmt)) = &stmts[0] else {
             panic!("expected Map for statement[0]");
         };
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             stmt.get("action"),
             Some(&Value::Concrete(ConcreteValue::StringList(vec![
                 "s3:GetObject".to_string().into()
             ]))),
             "action should be canonicalized to StringList"
         );
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             stmt.get("resource"),
             Some(&Value::Concrete(ConcreteValue::StringList(vec![
                 "arn:aws:s3:::my-bucket/*".to_string().into()
@@ -757,7 +757,7 @@ mod tests {
         canonicalize_string_or_list_states_impl(&mut current_states);
 
         let state = &current_states[&id];
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             state.attributes.get("policy_name"),
             Some(&Value::Concrete(ConcreteValue::String(
                 "test".to_string().into()
@@ -783,7 +783,7 @@ mod tests {
         canonicalize_string_or_list_states_impl(&mut current_states);
 
         let state = &current_states[&id];
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             state.attributes.get("attr"),
             Some(&Value::Concrete(ConcreteValue::String(
                 "x".to_string().into()

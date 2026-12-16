@@ -149,11 +149,11 @@ async fn ssm_parameter_create_then_read_preserves_map_tags() {
     let read = common::found_state(read);
 
     assert_eq!(read.identifier(), &stored_identifier);
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         read.attributes().get("value"),
         Some(&string(PARAMETER_VALUE).to_snapshot())
     );
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         read.attributes().get("tags"),
         Some(
             &map([

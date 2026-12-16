@@ -796,8 +796,9 @@ mod tests {
         let authored = Value::Concrete(ConcreteValue::Float(
             carina_core::FiniteF64::new(21474836480.0).unwrap(),
         ));
-        assert_eq!(
-            read, authored,
+        carina_core::assert_differ_eq!(
+            read,
+            authored,
             "a CFN number readback retains its float representation"
         );
         assert!(size.validate(&read).is_ok());
@@ -830,7 +831,7 @@ mod tests {
             ("1.5", ConcreteValue::Float(FiniteF64::new(1.5).unwrap())),
         ] {
             let json: serde_json::Value = serde_json::from_str(source).unwrap();
-            assert_eq!(
+            carina_core::assert_differ_eq!(
                 aws_value_to_dsl_with_defs(
                     &crate::test_support::diagnostics(),
                     "value",
@@ -843,7 +844,7 @@ mod tests {
                 "{source}",
             );
         }
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             aws_value_to_dsl_with_defs(
                 &crate::test_support::diagnostics(),
                 "value",
@@ -857,7 +858,7 @@ mod tests {
             ))),
         );
         let union = CompiledAttributeType::union(vec![integer, float]);
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             aws_value_to_dsl_with_defs(
                 &crate::test_support::diagnostics(),
                 "value",
@@ -894,7 +895,7 @@ mod tests {
             CompiledAttributeType::int(),
         ]);
         assert!(json_matches_shape(&schema, &union, &json!(42)));
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             aws_value_to_dsl_with_defs(
                 &crate::test_support::diagnostics(),
                 "value",
@@ -945,7 +946,7 @@ mod tests {
                     Some(json!(["first", "second"])),
                 );
             }
-            assert_eq!(
+            carina_core::assert_differ_eq!(
                 aws_value_to_dsl_with_defs(
                     &crate::test_support::diagnostics(),
                     "value",
@@ -956,7 +957,7 @@ mod tests {
                 ),
                 Some(values),
             );
-            assert_eq!(
+            carina_core::assert_differ_eq!(
                 aws_value_to_dsl_with_defs(
                     &crate::test_support::diagnostics(),
                     "value",
@@ -1043,7 +1044,7 @@ mod tests {
             &std::collections::BTreeMap::new(),
         )
         .expect("read should succeed");
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             from_api,
             Value::Concrete(ConcreteValue::String(
                 "redirect-to-https".to_string().into()
@@ -1062,7 +1063,7 @@ mod tests {
             &std::collections::BTreeMap::new(),
         )
         .expect("read should succeed");
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             from_alias,
             Value::Concrete(ConcreteValue::String(
                 "redirect-to-https".to_string().into()
@@ -1109,7 +1110,7 @@ mod tests {
         let Value::Concrete(ConcreteValue::Map(top)) = &dsl else {
             panic!("expected distribution_config to be a Map, got {dsl:?}");
         };
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             top.get("price_class"),
             Some(&Value::Concrete(ConcreteValue::String(
                 "PriceClass_200".to_string().into()
@@ -1120,7 +1121,7 @@ mod tests {
         else {
             panic!("expected default_cache_behavior map");
         };
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             dcb.get("viewer_protocol_policy"),
             Some(&Value::Concrete(ConcreteValue::String(
                 "redirect-to-https".to_string().into()
@@ -1188,7 +1189,7 @@ mod tests {
 
         // Must be Value::Concrete(ConcreteValue::Map(...)) to match parser output for map assignment syntax
         if let Value::Concrete(ConcreteValue::Map(map)) = &result {
-            assert_eq!(
+            carina_core::assert_differ_eq!(
                 map.get("status"),
                 Some(&Value::Concrete(ConcreteValue::String(
                     "Enabled".to_string().into()
@@ -1318,8 +1319,9 @@ mod tests {
         let parser_value = Value::Concrete(ConcreteValue::Map(parser_map));
 
         // The read value and parser value must be equal (no spurious diff)
-        assert_eq!(
-            dsl_value, parser_value,
+        carina_core::assert_differ_eq!(
+            dsl_value,
+            parser_value,
             "Read value should match parser value — no spurious diff"
         );
 
@@ -1362,7 +1364,7 @@ mod tests {
         )
         .expect("aws_value_to_dsl should return Some");
 
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             aws_dsl,
             Value::Concrete(ConcreteValue::String("Gateway".to_string().into())),
             "AWS read-back must persist the API-canonical value"
@@ -1533,7 +1535,7 @@ mod tests {
             &std::collections::BTreeMap::new(),
         );
 
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             result,
             Some(Value::Concrete(ConcreteValue::List(vec![
                 Value::Concrete(ConcreteValue::String("GET".to_string().into())),
@@ -1723,13 +1725,13 @@ mod tests {
         let result = result.expect("Should return Some");
 
         if let Value::Concrete(ConcreteValue::Map(map)) = &result {
-            assert_eq!(
+            carina_core::assert_differ_eq!(
                 map.get("MyCustomKey"),
                 Some(&Value::Concrete(ConcreteValue::String(
                     "value1".to_string().into()
                 )))
             );
-            assert_eq!(
+            carina_core::assert_differ_eq!(
                 map.get("another-key"),
                 Some(&Value::Concrete(ConcreteValue::String(
                     "value2".to_string().into()
@@ -1769,7 +1771,7 @@ mod tests {
             &std::collections::BTreeMap::new(),
         );
 
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             result,
             Some(Value::Concrete(ConcreteValue::String(
                 "tcp".to_string().into()
@@ -1805,7 +1807,7 @@ mod tests {
             &std::collections::BTreeMap::new(),
         );
 
-        assert_eq!(result, Some(Value::Concrete(ConcreteValue::Int(42))));
+        carina_core::assert_differ_eq!(result, Some(Value::Concrete(ConcreteValue::Int(42))));
     }
 
     #[test]
@@ -2091,7 +2093,7 @@ mod tests {
 
         if let Value::Concrete(ConcreteValue::Map(map)) = &result {
             // Values are persisted API-canonical; keys stay snake_case.
-            assert_eq!(
+            carina_core::assert_differ_eq!(
                 map.get("version"),
                 Some(&Value::Concrete(ConcreteValue::String(
                     "2012-10-17".to_string().into()
@@ -2104,13 +2106,13 @@ mod tests {
 
             if let Some(Value::Concrete(ConcreteValue::List(stmts))) = map.get("statement") {
                 if let Some(Value::Concrete(ConcreteValue::Map(stmt))) = stmts.first() {
-                    assert_eq!(
+                    carina_core::assert_differ_eq!(
                         stmt.get("effect"),
                         Some(&Value::Concrete(ConcreteValue::String(
                             "Allow".to_string().into()
                         )))
                     );
-                    assert_eq!(
+                    carina_core::assert_differ_eq!(
                         stmt.get("action"),
                         Some(&Value::Concrete(ConcreteValue::StringList(vec![
                             "sts:AssumeRole".to_string().into()
@@ -2119,7 +2121,7 @@ mod tests {
                     if let Some(Value::Concrete(ConcreteValue::Map(principal))) =
                         stmt.get("principal")
                     {
-                        assert_eq!(
+                        carina_core::assert_differ_eq!(
                             principal.get("service"),
                             Some(&Value::Concrete(ConcreteValue::StringList(vec![
                                 "lambda.amazonaws.com".to_string().into()
@@ -2178,7 +2180,7 @@ mod tests {
         )
         .expect("JSON-string policy document should convert");
 
-        assert_eq!(string_result, object_result);
+        carina_core::assert_differ_eq!(string_result, object_result);
     }
 
     #[test]
@@ -2202,7 +2204,7 @@ mod tests {
         )
         .expect("invalid JSON should retain the existing string conversion");
 
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             result,
             Value::Concrete(ConcreteValue::String(invalid_policy.to_string().into()))
         );
@@ -2246,13 +2248,13 @@ mod tests {
             panic!("Expected statement map");
         };
 
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             statement.get("action"),
             Some(&Value::Concrete(ConcreteValue::StringList(vec![
                 "s3:GetObject".to_string().into()
             ])))
         );
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             statement.get("resource"),
             Some(&Value::Concrete(ConcreteValue::StringList(vec![
                 "arn:aws:s3:::*".to_string().into()
@@ -2298,14 +2300,14 @@ mod tests {
             panic!("Expected statement map");
         };
 
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             statement.get("action"),
             Some(&Value::Concrete(ConcreteValue::StringList(vec![
                 "s3:GetObject".to_string().into(),
                 "s3:PutObject".to_string().into()
             ])))
         );
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             statement.get("resource"),
             Some(&Value::Concrete(ConcreteValue::StringList(vec![
                 "arn:aws:s3:::*".to_string().into(),
@@ -2382,8 +2384,9 @@ mod tests {
             .collect(),
         ));
 
-        assert_eq!(
-            read_side, api_canonical,
+        carina_core::assert_differ_eq!(
+            read_side,
+            api_canonical,
             "read-side IAM policy doc must persist the API-canonical \
              spelling, not a fully-qualified DSL string; \
              got read={read_side:?}"
@@ -2449,7 +2452,7 @@ mod tests {
                 Value::Concrete(ConcreteValue::String("ap-northeast-1".to_string().into())),
             )])),
         )]));
-        assert_eq!(result, Some(expected));
+        carina_core::assert_differ_eq!(result, Some(expected));
     }
 
     #[test]
@@ -2480,7 +2483,7 @@ mod tests {
 
         // The dotted tail (`ipsec.1`) is the API value itself, not a
         // namespace separator — it must survive verbatim.
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             result,
             Some(Value::Concrete(ConcreteValue::String(
                 "ipsec.1".to_string().into()
@@ -2574,7 +2577,7 @@ mod tests {
             &std::collections::BTreeMap::new(),
         );
 
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             dsl_val,
             Some(Value::Concrete(ConcreteValue::String(
                 "ipsec.1".to_string().into()
@@ -2728,8 +2731,9 @@ mod tests {
             config.schema.as_schema().defs(),
         )
         .expect("CloudControl's integer response must convert back to a DSL value");
-        assert_eq!(
-            read_back, desired,
+        carina_core::assert_differ_eq!(
+            read_back,
+            desired,
             "the read-back must not create a phantom diff"
         );
 
@@ -2757,7 +2761,7 @@ mod tests {
             Value::Concrete(ConcreteValue::String("a".to_string().into())),
             Value::Concrete(ConcreteValue::String("b".to_string().into())),
         ]));
-        assert_eq!(result, Some(expected));
+        carina_core::assert_differ_eq!(result, Some(expected));
     }
 
     #[test]
@@ -2767,7 +2771,7 @@ mod tests {
         match result {
             Some(Value::Concrete(ConcreteValue::Map(map))) => {
                 assert_eq!(map.len(), 1);
-                assert_eq!(
+                carina_core::assert_differ_eq!(
                     map.get("key1"),
                     Some(&Value::Concrete(ConcreteValue::String(
                         "val1".to_string().into()
@@ -2799,7 +2803,7 @@ mod tests {
             Value::Concrete(ConcreteValue::String("a".to_string().into())),
             Value::Concrete(ConcreteValue::String("b".to_string().into())),
         ]));
-        assert_eq!(result, Some(expected));
+        carina_core::assert_differ_eq!(result, Some(expected));
     }
 
     #[test]
@@ -2878,19 +2882,19 @@ mod tests {
         assert_eq!(rules.len(), 2, "Should have 2 lifecycle rules");
 
         if let Value::Concrete(ConcreteValue::Map(rule0)) = &rules[0] {
-            assert_eq!(
+            carina_core::assert_differ_eq!(
                 rule0.get("status"),
                 Some(&Value::Concrete(ConcreteValue::String(
                     "Enabled".to_string().into()
                 ))),
                 "status should be the API-canonical enum value"
             );
-            assert_eq!(
+            carina_core::assert_differ_eq!(
                 rule0.get("expiration_in_days"),
                 Some(&Value::Concrete(ConcreteValue::Int(90))),
                 "expiration_in_days should be Int"
             );
-            assert_eq!(
+            carina_core::assert_differ_eq!(
                 rule0.get("id"),
                 Some(&Value::Concrete(ConcreteValue::String(
                     "expire-old-objects".to_string().into()
@@ -2901,7 +2905,7 @@ mod tests {
         }
 
         if let Value::Concrete(ConcreteValue::Map(rule1)) = &rules[1] {
-            assert_eq!(
+            carina_core::assert_differ_eq!(
                 rule1.get("status"),
                 Some(&Value::Concrete(ConcreteValue::String(
                     "Enabled".to_string().into()
@@ -2912,13 +2916,13 @@ mod tests {
             {
                 assert_eq!(transitions.len(), 1);
                 if let Value::Concrete(ConcreteValue::Map(t)) = &transitions[0] {
-                    assert_eq!(
+                    carina_core::assert_differ_eq!(
                         t.get("storage_class"),
                         Some(&Value::Concrete(ConcreteValue::String(
                             "GLACIER".to_string().into()
                         ))),
                     );
-                    assert_eq!(
+                    carina_core::assert_differ_eq!(
                         t.get("transition_in_days"),
                         Some(&Value::Concrete(ConcreteValue::Int(30))),
                     );
@@ -3067,7 +3071,7 @@ mod tests {
             &std::collections::BTreeMap::new(),
         )
         .expect("aws_value_to_dsl must succeed");
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             dsl,
             Value::Concrete(ConcreteValue::String(
                 "BucketOwnerEnforced".to_string().into()
@@ -3128,7 +3132,7 @@ mod tests {
             &std::collections::BTreeMap::new(),
         );
 
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             result,
             Some(Value::Concrete(ConcreteValue::String(
                 "carina-rs.dev".to_string().into()
@@ -3163,7 +3167,7 @@ mod tests {
             &std::collections::BTreeMap::new(),
         );
 
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             result,
             Some(Value::Concrete(ConcreteValue::String(
                 "carina-rs.dev.".to_string().into()
@@ -3184,7 +3188,7 @@ mod tests {
         let other = ProviderDiagnostics::from_session(&other_session);
         let input = serde_json::json!({secret: null, "visible": 1});
         let converted = json_to_value(&diagnostics, &input).unwrap();
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             converted,
             Value::Concrete(ConcreteValue::Map(IndexMap::from([(
                 "visible".into(),

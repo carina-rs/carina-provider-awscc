@@ -310,7 +310,7 @@ async fn omitted_field_index_policies_and_read_back_empty_list_have_no_diff() {
     .await
     .expect("logs.LogGroup read should succeed");
     let read = common::found_state(read);
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         read.attributes().get("field_index_policies"),
         Some(&list([]).to_snapshot()),
         "measured Cloud Control read-back supplies an empty list"
@@ -320,7 +320,7 @@ async fn omitted_field_index_policies_and_read_back_empty_list_have_no_diff() {
     carina_core::provider::normalize_provider_states(&AwsccNormalizer, &mut current_states)
         .await
         .expect("read state normalization should succeed");
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         current_states[&id].attributes.get("field_index_policies"),
         Some(&list([]).to_snapshot()),
         "read normalization must preserve an explicit server value"

@@ -197,7 +197,7 @@ async fn kms_key_create_then_read_round_trips_structured_key_policy() {
             string(&format!("arn:aws:kms:us-east-1:123456789012:key/{key_id}")),
         ),
     ]);
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         read.attributes(),
         &expected,
         "read-back attributes must exactly match the full shaped KMS key state"

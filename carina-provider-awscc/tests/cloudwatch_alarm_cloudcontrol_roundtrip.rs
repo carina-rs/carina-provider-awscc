@@ -215,31 +215,31 @@ async fn cloudwatch_alarm_create_then_read_preserves_structures_and_numeric_shap
         .expect("cloudwatch.Alarm read through Provider::read should succeed");
     let read = common::found_state(read);
 
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         read.attributes().get("comparison_operator"),
         Some(&string("GreaterThanThreshold").to_snapshot())
     );
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         read.attributes().get("statistic"),
         Some(&string("Sum").to_snapshot())
     );
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         read.attributes().get("evaluation_periods"),
         Some(&int(2).to_snapshot())
     );
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         read.attributes().get("datapoints_to_alarm"),
         Some(&int(1).to_snapshot())
     );
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         read.attributes().get("period"),
         Some(&int(60).to_snapshot())
     );
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         read.attributes().get("threshold"),
         Some(&float(0.5).to_snapshot())
     );
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         read.attributes().get("dimensions"),
         Some(
             &list([map([
@@ -249,7 +249,7 @@ async fn cloudwatch_alarm_create_then_read_preserves_structures_and_numeric_shap
             .to_snapshot()
         )
     );
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         read.attributes().get("evaluation_window"),
         Some(
             &map([(
@@ -259,7 +259,7 @@ async fn cloudwatch_alarm_create_then_read_preserves_structures_and_numeric_shap
             .to_snapshot()
         )
     );
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         read.attributes().get("tags"),
         Some(
             &map([

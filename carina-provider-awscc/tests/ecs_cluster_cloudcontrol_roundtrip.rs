@@ -141,7 +141,7 @@ async fn ecs_cluster_create_then_read_round_trips_structured_list_fields() {
             string("arn:aws:ecs:us-east-1:123456789012:cluster/registry-fargate"),
         ),
     ]);
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         read.attributes(),
         &expected,
         "read-back attributes must exactly match the full shaped ECS cluster state"

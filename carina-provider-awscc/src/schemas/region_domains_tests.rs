@@ -104,7 +104,7 @@ fn issue_639_open_enum_spellings_canonicalize_to_the_same_stored_value() {
                     .with_attribute(path, spelling),
             ];
             canonicalize_resources_with_schemas(&mut desired, &registry).unwrap();
-            assert_eq!(
+            carina_core::assert_differ_eq!(
                 desired[0].attributes.get(path).unwrap().to_snapshot(),
                 stored.to_snapshot(),
                 "{resource_type}.{path}: switching spelling must preserve state"

@@ -247,11 +247,11 @@ async fn sns_topic_create_then_read_omits_inline_subscriptions_and_preserves_tag
     let read = common::found_state(read);
 
     assert!(!read.attributes().contains_key("subscription"));
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         read.attributes().get("archive_policy"),
         Some(&map([("message_retention_period", int(1))]).to_snapshot())
     );
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         read.attributes().get("tags"),
         Some(
             &map([

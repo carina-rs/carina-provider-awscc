@@ -233,7 +233,7 @@ async fn iam_role_create_with_role_name_prefix_canonicalizes_identifier_from_rea
     };
 
     assert_eq!(created.identifier().as_str(), ROLE_NAME);
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         created.attributes().get("role_name"),
         Some(&string(ROLE_NAME).to_snapshot())
     );

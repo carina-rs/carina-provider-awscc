@@ -226,7 +226,7 @@ async fn load_balancer_create_then_read_round_trips_full_shaped_state() {
             ]),
         ),
     ]);
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         read.attributes(),
         &expected,
         "read-back attributes must exactly match the full shaped ELBv2 load balancer state"

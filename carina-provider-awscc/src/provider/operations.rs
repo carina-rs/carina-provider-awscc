@@ -3476,7 +3476,7 @@ mod tests {
             panic!("expected partial create")
         };
         assert_eq!(state.identifier().as_str(), "partial-bucket");
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             state.attributes(),
             &resource
                 .to_snapshot()
@@ -4073,7 +4073,7 @@ mod tests {
             panic!("canonicalization failure must preserve the created resource");
         };
         assert_eq!(identifier, wait_identifier);
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             attributes.get("bucket_name"),
             Some(&test_string("partial-bucket"))
         );
@@ -4630,7 +4630,7 @@ mod tests {
                     )])))
                     .to_snapshot(),
                 );
-                assert_eq!(state.attributes(), &expected);
+                carina_core::assert_differ_eq!(state.attributes(), &expected);
             }
             let persisted = persisted_update_attributes(&outcome, &from, &patch);
             let historical =
@@ -4717,7 +4717,7 @@ mod tests {
             };
             // af3d9ff's native outcome contains only the read-back. Retaining a
             // whole secret-bearing object here resurrects its nested outputs.
-            assert_eq!(state.attributes(), observed.attributes());
+            carina_core::assert_differ_eq!(state.attributes(), observed.attributes());
             assert!(
                 state
                     .attributes()
@@ -4904,7 +4904,7 @@ mod tests {
                 actual_bucket_name, expected_bucket_name,
                 "read-back must remain honest when the create-only value is {label}"
             );
-            assert_ne!(
+            carina_core::assert_differ_ne!(
                 state.attributes().get("bucket_name"),
                 Some(&Value::Concrete(ConcreteValue::String(
                     "renamed-bucket".to_string().into()
@@ -4936,7 +4936,7 @@ mod tests {
         let UpdateOutcomeKind::Success { state } = outcome.kind() else {
             panic!("expected success when read-back confirms the patched attribute");
         };
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             state.attributes().get("object_lock_enabled"),
             Some(&Value::Concrete(ConcreteValue::Bool(true)))
         );
@@ -4969,7 +4969,7 @@ mod tests {
         let UpdateOutcomeKind::Success { state } = outcome.kind() else {
             panic!("expected success when the patched attribute is present in read-back");
         };
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             state.attributes().get("object_lock_enabled"),
             Some(&Value::Concrete(ConcreteValue::Bool(false))),
             "the read-back value must win even when it differs from the patch"
@@ -5200,7 +5200,7 @@ mod tests {
         let UpdateOutcomeKind::Success { state } = outcome.kind() else {
             panic!("expected success when read-back omits the cleared tags property");
         };
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             state.attributes().get("tags"),
             Some(&Value::Concrete(ConcreteValue::Map(IndexMap::new())))
         );
@@ -5230,7 +5230,7 @@ mod tests {
                 panic!("expected the bucket to be found")
             };
 
-            assert_eq!(
+            carina_core::assert_differ_eq!(
                 state.attributes().get("tags"),
                 Some(&Value::Concrete(ConcreteValue::Map(IndexMap::new()))),
                 "{label} Tags must use the canonical empty-map shape"
@@ -5294,7 +5294,7 @@ mod tests {
                 !state.attributes().contains_key("hosted_zone_tags"),
                 "{label} must use the canonical DSL tag name"
             );
-            assert_eq!(
+            carina_core::assert_differ_eq!(
                 state.attributes().get("tags"),
                 Some(&Value::Concrete(ConcreteValue::Map(expected)).to_snapshot()),
                 "{label}"
@@ -5350,7 +5350,7 @@ mod tests {
             "provider must retry read with the identifier from failed progress"
         );
         assert_eq!(state.identifier().as_str(), "partial-bucket");
-        assert_eq!(state.attributes(), &post_update_attributes(&from, &patch));
+        carina_core::assert_differ_eq!(state.attributes(), &post_update_attributes(&from, &patch));
 
         assert_structured_partial_read_error(
             diagnostic
@@ -5386,7 +5386,7 @@ mod tests {
         assert!(service.saw_update_resource.load(Ordering::SeqCst));
         assert!(service.saw_get_resource.load(Ordering::SeqCst));
         assert_eq!(state.identifier(), &identifier);
-        assert_eq!(state.attributes(), &post_update_attributes(&from, &patch));
+        carina_core::assert_differ_eq!(state.attributes(), &post_update_attributes(&from, &patch));
 
         assert_eq!(
             diagnostic.missing_attributes(),
@@ -5417,7 +5417,7 @@ mod tests {
         assert!(service.saw_update_resource.load(Ordering::SeqCst));
         assert!(service.saw_get_resource.load(Ordering::SeqCst));
         assert_eq!(state.identifier(), &identifier);
-        assert_eq!(state.attributes(), &post_update_attributes(&from, &patch));
+        carina_core::assert_differ_eq!(state.attributes(), &post_update_attributes(&from, &patch));
 
         assert_eq!(
             diagnostic.missing_attributes(),
@@ -5460,7 +5460,7 @@ mod tests {
         assert!(service.saw_update_resource.load(Ordering::SeqCst));
         assert!(service.saw_get_resource.load(Ordering::SeqCst));
         assert_eq!(state.identifier(), &identifier);
-        assert_eq!(state.attributes(), &post_update_attributes(&from, &patch));
+        carina_core::assert_differ_eq!(state.attributes(), &post_update_attributes(&from, &patch));
 
         assert_eq!(
             diagnostic.missing_attributes(),
@@ -5504,7 +5504,7 @@ mod tests {
         let UpdateOutcomeKind::PartialSuccess { state, diagnostic } = outcome.kind() else {
             panic!("expected partial success when the post-update read fails");
         };
-        assert_eq!(state.attributes(), &post_update_attributes(&from, &patch));
+        carina_core::assert_differ_eq!(state.attributes(), &post_update_attributes(&from, &patch));
         assert_eq!(
             diagnostic.missing_attributes(),
             schema_attribute_names("s3.Bucket")
@@ -5531,7 +5531,7 @@ mod tests {
         let UpdateOutcomeKind::PartialSuccess { state, diagnostic } = outcome.kind() else {
             panic!("a failed handler and failed read must not degrade to success");
         };
-        assert_eq!(state.attributes(), &post_update_attributes(&from, &patch));
+        carina_core::assert_differ_eq!(state.attributes(), &post_update_attributes(&from, &patch));
         assert_eq!(
             diagnostic.missing_attributes(),
             schema_attribute_names("s3.Bucket")
@@ -5567,7 +5567,7 @@ mod tests {
         let UpdateOutcomeKind::PartialSuccess { state, diagnostic } = outcome.kind() else {
             panic!("expected partial success when the post-update read fails");
         };
-        assert_eq!(state.attributes(), &post_update_attributes(&from, &patch));
+        carina_core::assert_differ_eq!(state.attributes(), &post_update_attributes(&from, &patch));
         assert_eq!(
             diagnostic.missing_attributes(),
             schema_attribute_names("s3.Bucket")
@@ -5689,7 +5689,7 @@ mod tests {
         };
         assert!(service.saw_get_resource.load(Ordering::SeqCst));
         assert_eq!(state.identifier().as_str(), "partial-bucket");
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             state.attributes(),
             &partial_create_bucket_resource()
                 .to_snapshot()
@@ -5829,7 +5829,7 @@ mod tests {
         assert!(!cloudcontrol.saw_create_resource.load(Ordering::SeqCst));
         assert!(cloudcontrol.saw_get_resource.load(Ordering::SeqCst));
         assert!(sts.saw_get_caller_identity.load(Ordering::SeqCst));
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             attributes.get("role_name"),
             Some(&test_string("flow-log-role"))
         );
@@ -5871,7 +5871,7 @@ mod tests {
             panic!("permanent synthesis failure must finish immediately: {completion:?}")
         };
         assert_eq!(missing_attributes.as_slice(), ["arn"]);
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             attributes.get("role_name"),
             Some(&test_string("flow-log-role"))
         );
@@ -5901,7 +5901,7 @@ mod tests {
         else {
             panic!("transient synthesis failure should wait: {completion:?}")
         };
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             attributes.get("role_name"),
             Some(&test_string("flow-log-role"))
         );
@@ -6027,7 +6027,7 @@ mod tests {
             sts.saw_get_caller_identity.load(Ordering::SeqCst),
             "ARN synthesis must use the existing account lookup"
         );
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             state.attributes().get("arn"),
             Some(&Value::Concrete(ConcreteValue::String(
                 "arn:aws-us-gov:iam::123456789012:role/service-role/flow-log-role"
@@ -6055,7 +6055,7 @@ mod tests {
         assert!(cloudcontrol.saw_create_resource.load(Ordering::SeqCst));
         assert!(cloudcontrol.saw_get_resource.load(Ordering::SeqCst));
         assert_eq!(state.identifier().as_str(), "flow-log-role");
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             state.attributes().get("role_name"),
             Some(&test_string("flow-log-role").to_snapshot())
         );
@@ -6146,11 +6146,11 @@ mod tests {
             config.schema.as_schema().defs(),
         );
 
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             attributes.get("id"),
             Some(&test_string("5100bde3-b286-4270-9ae4-4e8c41e2320c"))
         );
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             attributes.get("last_modified_time"),
             Some(&test_string("2026-10-27T04:30:37.862Z"))
         );
@@ -6159,8 +6159,8 @@ mod tests {
         else {
             panic!("ResponseHeadersPolicyConfig must convert to a map");
         };
-        assert_eq!(policy_config.get("comment"), Some(&test_string("probe")));
-        assert_eq!(
+        carina_core::assert_differ_eq!(policy_config.get("comment"), Some(&test_string("probe")));
+        carina_core::assert_differ_eq!(
             policy_config.get("name"),
             Some(&test_string("carina-469-probe"))
         );
@@ -6174,11 +6174,11 @@ mod tests {
         else {
             panic!("ContentSecurityPolicy must convert to a map");
         };
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             content_security_policy.get("content_security_policy"),
             Some(&test_string("default-src 'self'"))
         );
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             content_security_policy.get("override"),
             Some(&Value::Concrete(ConcreteValue::Bool(true)))
         );
@@ -6187,7 +6187,7 @@ mod tests {
         else {
             panic!("ContentTypeOptions must convert to a map");
         };
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             content_type_options.get("override"),
             Some(&Value::Concrete(ConcreteValue::Bool(true)))
         );
@@ -6313,18 +6313,18 @@ mod tests {
             !attributes.contains_key("auto_publish"),
             "CloudControl read conversion must not fabricate the write-only AutoPublish field"
         );
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             attributes.get("function_arn"),
             Some(&test_string(function_arn))
         );
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             attributes.get("function_metadata"),
             Some(&Value::Concrete(ConcreteValue::Map(IndexMap::from([(
                 "function_arn".to_string(),
                 test_string(function_arn),
             )]))))
         );
-        assert_eq!(attributes.get("stage"), Some(&test_string("LIVE")));
+        carina_core::assert_differ_eq!(attributes.get("stage"), Some(&test_string("LIVE")));
 
         let desired = carina_core::resource::ResolvedResource::new(
             Resource::with_provider("awscc", "cloudfront.Function", "measured_read_shape", None)
@@ -6507,7 +6507,7 @@ mod tests {
             &std::collections::BTreeMap::new(),
         );
 
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             result.get("managed_policy_arns"),
             Some(&Value::Concrete(ConcreteValue::List(Vec::new()))),
             "absent optional list-typed attribute must canonicalize to empty list, not be dropped"
@@ -6533,7 +6533,7 @@ mod tests {
             &std::collections::BTreeMap::new(),
         );
 
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             result.get("metadata"),
             Some(&Value::Concrete(ConcreteValue::Map(
                 indexmap::IndexMap::new()
@@ -6615,7 +6615,7 @@ mod tests {
             &std::collections::BTreeMap::new(),
         );
 
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             result.get("managed_policy_arns"),
             Some(&Value::Concrete(ConcreteValue::List(vec![
                 Value::Concrete(ConcreteValue::String(

@@ -1286,7 +1286,7 @@ async fn create_read_back_declared_synthesized_attribute_then_complete() {
     else {
         panic!("expected success")
     };
-    assert_eq!(attributes.get("arn"), Some(&string(arn)));
+    carina_core::assert_differ_eq!(attributes.get("arn"), Some(&string(arn)));
     assert_eq!(service.calls("CreateResource"), 1);
     assert_eq!(service.calls("GetResourceRequestStatus"), 1);
     assert_eq!(service.calls("GetResource"), 2);
@@ -1372,7 +1372,7 @@ async fn read_back_final_attempt_returns_partial_with_exact_missing_attributes()
                     };
                     assert_eq!(actual, identifier);
                     if resource.id.resource_type.as_str() == "ec2.Vpc" {
-                        assert_eq!(
+                        carina_core::assert_differ_eq!(
                             attributes,
                             resource
                                 .attributes
@@ -5830,7 +5830,7 @@ async fn final_partial_retains_create_request_attributes_after_poll() {
     else {
         panic!("final partial")
     };
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         attributes,
         resource
             .attributes
@@ -5896,7 +5896,7 @@ async fn final_partial_retains_post_update_attributes_after_poll() {
     let UpdateOutcomeKind::PartialSuccess { state, diagnostic } = outcome.kind() else {
         panic!("partial")
     };
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         state.attributes(),
         &BTreeMap::from([("enable_dns_support".into(), bool_(true).to_snapshot())])
     );

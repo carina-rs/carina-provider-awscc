@@ -252,7 +252,7 @@ async fn listener_create_then_read_round_trips_full_shaped_state() {
         ("listener_arn", string(listener_arn)),
         ("listener_attributes", listener_attributes()),
     ]);
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         read.attributes(),
         &expected,
         "read-back attributes must exactly match the full shaped ELBv2 listener state"

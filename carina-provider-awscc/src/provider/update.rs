@@ -239,7 +239,7 @@ mod tests {
 
     use carina_core::executor::prepare_provider_ready_resource;
     use carina_core::provider::{PatchOp, build_update_patch as build_core_update_patch};
-    use carina_core::resource::{ConcreteValue, Resource, State, Value};
+    use carina_core::resource::{ConcreteValue, DifferEq, Resource, State, Value};
     use carina_core::schema::{AttributeSchema, AttributeType, ResourceSchema};
     use indexmap::IndexMap;
 
@@ -671,7 +671,7 @@ mod tests {
                 PatchOp::Reassert { key: auto_publish, value }
             ] if function_code == "function_code"
                 && auto_publish == "auto_publish"
-                && value == &bool_(true)
+                && value.differ_eq(&bool_(true))
         ));
 
         let plan = build_update_patches(

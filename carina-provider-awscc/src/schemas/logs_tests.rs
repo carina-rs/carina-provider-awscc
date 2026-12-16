@@ -115,7 +115,7 @@ fn field_index_policies_allow_zero_or_one_policy_and_keep_list_semantics() {
         .into_iter()
         .find(|(name, _)| *name == "field_index_policies")
         .map(|(_, value)| value.clone());
-    assert_eq!(default, Some(list(vec![])));
+    carina_core::assert_differ_eq!(default, Some(list(vec![])));
     assert!(policies.validate(&list(vec![])).is_ok());
     assert!(
         policies

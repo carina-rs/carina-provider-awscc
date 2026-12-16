@@ -225,7 +225,7 @@ async fn target_group_create_then_read_round_trips_full_shaped_state() {
         ("matcher", map([("http_code", string("200"))])),
         ("target_group_attributes", target_group_attributes()),
     ]);
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         read.attributes(),
         &expected,
         "read-back attributes must exactly match the full shaped ELBv2 target group state"

@@ -229,7 +229,7 @@ async fn ecr_repository_create_then_read_round_trips_structured_repository_polic
     let read = common::found_state(read);
 
     assert_eq!(read.identifier(), &stored_identifier);
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         read.attributes(),
         &attributes([
             ("repository_name", string(REPOSITORY_NAME)),

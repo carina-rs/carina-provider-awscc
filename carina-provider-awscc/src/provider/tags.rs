@@ -184,7 +184,7 @@ mod tests {
         ]);
 
         assert_eq!(property.encode_dsl_tags(&dsl), Some(wire.clone()));
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             property.decode_wire_tags(Some(&wire)),
             match dsl {
                 Value::Concrete(ConcreteValue::Map(tags)) => tags,
@@ -200,7 +200,7 @@ mod tests {
         let wire = json!({"env": "dev", "owner": "carina"});
 
         assert_eq!(property.encode_dsl_tags(&dsl), Some(wire.clone()));
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             property.decode_wire_tags(Some(&wire)),
             match dsl {
                 Value::Concrete(ConcreteValue::Map(tags)) => tags,

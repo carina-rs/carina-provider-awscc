@@ -411,7 +411,7 @@ async fn read_back_completion_reaches_same_apply_dependent() {
     );
     assert_eq!(result.partial_count, 0);
     assert_eq!(result.success_count, 2);
-    assert_eq!(provider.sinks.lock().unwrap()["record"], string(ARN));
+    carina_core::assert_differ_eq!(provider.sinks.lock().unwrap()["record"], string(ARN));
     assert_eq!(service.requests.load(Ordering::Relaxed), 1);
     assert_eq!(service.reads.load(Ordering::Relaxed), 2);
     assert_eq!(
@@ -507,7 +507,7 @@ async fn exhausted_read_back_is_retried_by_next_apply() {
     assert_eq!(next.success_count, 1);
     assert_eq!(next.failure_count(), 0);
     assert_eq!(next.partial_count, 0);
-    assert_eq!(provider.sinks.lock().unwrap()["missing"], string(ARN));
+    carina_core::assert_differ_eq!(provider.sinks.lock().unwrap()["missing"], string(ARN));
     assert_eq!(
         service.requests.load(Ordering::Relaxed),
         1,

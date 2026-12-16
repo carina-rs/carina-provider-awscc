@@ -279,7 +279,11 @@ fn lifecycle_size_thresholds_are_canonical_decimal_strings_with_the_cfn_cap() {
                 schema.as_schema().defs(),
             )
             .unwrap();
-            assert_eq!(read, string(value), "Cloud Control returns strings: {path}");
+            carina_core::assert_differ_eq!(
+                read,
+                string(value),
+                "Cloud Control returns strings: {path}"
+            );
             let canonical = attr.canonicalize_state(read).into_present().unwrap();
             assert_eq!(
                 dsl_value_to_aws_with_defs(
