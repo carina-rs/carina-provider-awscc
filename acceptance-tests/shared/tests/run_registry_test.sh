@@ -276,12 +276,10 @@ next_test
 registry_main="$TEST_TMP/carina-provider-worktree-test"
 registry_worktree="$TEST_TMP/registry-linked-worktree"
 git init -q -b main "$registry_main"
-registry_tree=$(git -C "$registry_main" mktree < /dev/null)
-registry_commit=$(printf '%s\n' 'initial commit' | \
-    GIT_AUTHOR_NAME='Acceptance Test' GIT_AUTHOR_EMAIL=acceptance-test@example.invalid \
-    GIT_COMMITTER_NAME='Acceptance Test' GIT_COMMITTER_EMAIL=acceptance-test@example.invalid \
-    git -C "$registry_main" -c commit.gpgsign=false commit-tree "$registry_tree")
-git -C "$registry_main" update-ref HEAD "$registry_commit"
+git -C "$registry_main" \
+    -c user.name="Acceptance Test" \
+    -c user.email="acceptance-test@example.invalid" \
+    commit --allow-empty -qm "initial commit"
 git -C "$registry_main" worktree add -q --detach "$registry_worktree" HEAD
 main_repo_name=$(
     unset CARINA_ACCEPTANCE_REPO
