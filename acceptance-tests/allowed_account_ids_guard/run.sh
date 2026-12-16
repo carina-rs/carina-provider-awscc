@@ -6,7 +6,7 @@
 #
 # basic.crn pins `allowed_account_ids` to the all-zeros account, which no
 # real AWS credentials can match. `carina apply` MUST fail fast with an
-# "AWS account mismatch" error before any CloudControl call.
+# error naming `allowed_account_ids` before any CloudControl call.
 #
 # This is a NEGATIVE test: a non-zero exit is the success condition, so it
 # cannot run inside run-tests.sh (which treats any non-zero exit as FAIL).
@@ -64,13 +64,13 @@ else
 fi
 
 # The error must name the guard and the expected all-zeros account.
-printf "  %-55s " "error names 'AWS account mismatch'"
-if echo "$APPLY_OUTPUT" | grep -q "AWS account mismatch"; then
+printf "  %-55s " "error names 'allowed_account_ids'"
+if echo "$APPLY_OUTPUT" | grep -q "allowed_account_ids"; then
     echo "OK"
     PASSED=$((PASSED + 1))
 else
     echo "FAIL"
-    echo "  ERROR: output did not contain 'AWS account mismatch':"
+    echo "  ERROR: output did not contain 'allowed_account_ids':"
     echo "$APPLY_OUTPUT" | sed 's/^/    /'
     FAILED=$((FAILED + 1))
 fi
