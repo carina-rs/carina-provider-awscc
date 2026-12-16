@@ -18,19 +18,6 @@ TOTAL_FAILED=0
 LAST_STEP_SUCCEEDED=0
 ACTIVE_WORK_DIR=""
 
-with_account_creds() {
-    local account="${AWS_PROFILE:-}"
-    if [ -z "$account" ]; then
-        echo "ERROR: AWS_PROFILE is not set; cannot resolve credentials" >&2
-        return 1
-    fi
-    (
-        # Inherited static keys must not override the selected account profile.
-        unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_SECURITY_TOKEN
-        AWS_PROFILE="$account" "$@"
-    )
-}
-
 run_with_timeout() {
     local seconds="$1"
     shift
@@ -71,7 +58,7 @@ plan_verify() {
     printf "  %-55s " "plan-verify"
     local output
     local rc=0
-    output=$(cd "$work_dir" && with_account_creds run_with_timeout 600 "$CARINA_BIN" plan --detailed-exitcode . 2>&1) || rc=$?
+    output=$(cd "$work_dir" && run_with_timeout 600 "$CARINA_BIN" plan --detailed-exitcode . 2>&1) || rc=$?
 
     if [ "$rc" -eq 0 ]; then
         echo "OK"
@@ -92,7 +79,7 @@ plan_verify() {
 plan_function_code_update() {
     local output
     local rc=0
-    output=$(cd "$ACTIVE_WORK_DIR" && with_account_creds run_with_timeout 600 "$CARINA_BIN" plan --detailed-exitcode . 2>&1) || rc=$?
+    output=$(cd "$ACTIVE_WORK_DIR" && run_with_timeout 600 "$CARINA_BIN" plan --detailed-exitcode . 2>&1) || rc=$?
 
     if [ "$rc" -ne 2 ]; then
         echo "Expected a change plan with exit code 2, got $rc:" >&2
@@ -125,12 +112,12 @@ install_config() {
 
 apply_function() {
     cd "$ACTIVE_WORK_DIR"
-    with_account_creds run_with_timeout 600 "$CARINA_BIN" apply --auto-approve .
+    run_with_timeout 600 "$CARINA_BIN" apply --auto-approve .
 }
 
 destroy_function() {
     cd "$ACTIVE_WORK_DIR"
-    with_account_creds run_with_timeout 600 "$CARINA_BIN" destroy --auto-approve .
+    run_with_timeout 600 "$CARINA_BIN" destroy --auto-approve .
 }
 
 extract_function_code() {
@@ -155,7 +142,7 @@ assert_stage_code() {
     local expected_file="$2"
     local actual_file="$ACTIVE_WORK_DIR/function-${stage}.js"
 
-    with_account_creds aws cloudfront get-function \
+    with_account_profile "$AWS_PROFILE" aws cloudfront get-function \
         --name "$FUNCTION_NAME" --stage "$stage" "$actual_file" >/dev/null || return 1
     if cmp -s "$expected_file" "$actual_file"; then
         return 0
@@ -168,7 +155,7 @@ assert_stage_code() {
 
 assert_function_gone() {
     local found
-    found=$(with_account_creds aws cloudfront list-functions \
+    found=$(with_account_profile "$AWS_PROFILE" aws cloudfront list-functions \
         --query "FunctionList.Items[?Name==\`$FUNCTION_NAME\`].Name" --output text) || return 1
     [ -z "$found" ] || [ "$found" = "None" ]
 }
@@ -178,8 +165,8 @@ cleanup() {
         set +e
         echo ""
         echo "  Cleanup: destroying CloudFront Function resources..."
-        (cd "$ACTIVE_WORK_DIR" && with_account_creds run_with_timeout 600 "$CARINA_BIN" destroy --auto-approve . 2>&1)
-        (cd "$ACTIVE_WORK_DIR" && with_account_creds run_with_timeout 600 "$CARINA_BIN" destroy --auto-approve . 2>&1)
+        (cd "$ACTIVE_WORK_DIR" && run_with_timeout 600 "$CARINA_BIN" destroy --auto-approve . 2>&1)
+        (cd "$ACTIVE_WORK_DIR" && run_with_timeout 600 "$CARINA_BIN" destroy --auto-approve . 2>&1)
         echo "  Registry entry retained after EXIT cleanup: $ACTIVE_WORK_DIR" >&2
         ACTIVE_WORK_DIR=""
     fi

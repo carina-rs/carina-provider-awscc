@@ -7,8 +7,8 @@
 set -e
 
 # Every suite using these helpers registers its cleanup account from AWS_PROFILE.
-# Clear inherited static keys once for all commands, including child test scripts
-# and cleanup, so the host's default chain selects that same profile.
+# Clear inherited static keys so AWS CLI calls and child test scripts select
+# that profile. The carina shim expands it separately for each invocation.
 unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_SECURITY_TOKEN
 
 HELPERS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -21,6 +21,7 @@ PROJECT_ROOT="$(cd "$HELPERS_DIR/../.." && pwd)"
 
 # Registry/state helpers are kept in a side-effect-free shared file so the
 # top-level runner can use them without inheriting this file's EXIT trap.
+source "$HELPERS_DIR/_account_creds.sh"
 source "$HELPERS_DIR/_run_registry.sh"
 source "$HELPERS_DIR/_previous_release.sh"
 
@@ -43,6 +44,8 @@ if [ -z "${CARINA_BIN:-}" ]; then
         exit 1
     fi
 fi
+
+carina_install_account_creds_shim
 
 # ── Provider source injection and local-provider trust ───────────────
 # Use the WASM awscc provider binary (carina CLI only supports WASM providers)
@@ -167,19 +170,10 @@ cleanup() {
         cd "$ACTIVE_WORK_DIR"
         if carina_previous_release_enabled; then
             carina_use_provider_build "$ACTIVE_WORK_DIR" "$_TEST_AWSCC_WASM" "$PROVIDER_VERSION" awscc || true
-            if declare -F with_account_creds >/dev/null; then
-                with_account_creds "$CARINA_BIN" init . >/dev/null 2>&1 || true
-            else
-                "$CARINA_BIN" init . >/dev/null 2>&1 || true
-            fi
+            "$CARINA_BIN" init . >/dev/null 2>&1 || true
         fi
-        if declare -F with_account_creds >/dev/null; then
-            with_account_creds "$CARINA_BIN" destroy --auto-approve . 2>/dev/null || true
-            with_account_creds "$CARINA_BIN" destroy --auto-approve . 2>/dev/null || true
-        else
-            "$CARINA_BIN" destroy --auto-approve . 2>/dev/null || true
-            "$CARINA_BIN" destroy --auto-approve . 2>/dev/null || true
-        fi
+        "$CARINA_BIN" destroy --auto-approve . 2>/dev/null || true
+        "$CARINA_BIN" destroy --auto-approve . 2>/dev/null || true
         echo "  Registry entry retained after EXIT cleanup: $ACTIVE_WORK_DIR" >&2
     fi
 }

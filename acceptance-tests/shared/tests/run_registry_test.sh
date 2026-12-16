@@ -1,6 +1,7 @@
 #!/bin/bash
 
 set -euo pipefail
+unset AWS_PROFILE AWS_DEFAULT_PROFILE
 
 TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SHARED_DIR="$(cd "$TEST_DIR/.." && pwd)"
@@ -10,25 +11,30 @@ TEST_TMP="$(mktemp -d)"
 trap 'rm -rf "$TEST_TMP"' EXIT
 
 export CARINA_ACCEPTANCE_REPO="carina-provider-test"
-export CARINA_BIN="$TEST_TMP/carina-stub"
+STUB_REAL_BIN="$TEST_TMP/carina-stub"
+export CARINA_BIN="$STUB_REAL_BIN"
 export STUB_DESTROY_LOG="$TEST_TMP/destroy.log"
 export STUB_CREDS_LOG="$TEST_TMP/creds.log"
 export STUB_STATE_LOG="$TEST_TMP/state.log"
 export STUB_COMMAND_LOG="$TEST_TMP/commands.log"
+export STUB_AWS_LOG="$TEST_TMP/aws.log"
 
 cat > "$CARINA_BIN" <<'STUB'
 #!/bin/bash
 set -euo pipefail
+[ -z "${AWS_PROFILE+x}${AWS_DEFAULT_PROFILE+x}" ] || exit 80
+[ "${AWS_CONFIG_FILE:-}" = /dev/null ] || exit 84
+[ "${AWS_SHARED_CREDENTIALS_FILE:-}" = /dev/null ] || exit 84
 
 command_name="${1:-}"
 printf '%s\n' "$*" >> "$STUB_COMMAND_LOG"
 case "$command_name" in
     plan|apply|destroy)
-        if [ -n "${AWS_ACCESS_KEY_ID:-}${AWS_SECRET_ACCESS_KEY:-}${AWS_SESSION_TOKEN:-}${AWS_SECURITY_TOKEN:-}" ]; then
-            echo "static keys overrode the selected AWS_PROFILE" >&2
-            exit 64
-        fi
-        printf '%s\n' "${AWS_PROFILE:-missing}" >> "$STUB_CREDS_LOG"
+        [[ "${AWS_ACCESS_KEY_ID:-}" == FAKEKEY-* ]] || exit 81
+        [ "${AWS_SECRET_ACCESS_KEY:-}" = FAKESECRETVALUE0123456789 ] || exit 82
+        [ "${AWS_SESSION_TOKEN:-}" = FAKESESSIONTOKEN ] || exit 83
+        account="${AWS_ACCESS_KEY_ID#FAKEKEY-}"
+        printf '%s\n' "$account" >> "$STUB_CREDS_LOG"
         ;;
 esac
 
@@ -78,7 +84,7 @@ if [ "$command_name" = "destroy" ]; then
         echo "stub destroy failure" >&2
         exit 23
     fi
-    printf '%s\n' "${AWS_PROFILE:-missing}" >> "$STUB_DESTROY_LOG"
+    printf '%s\n' "$account" >> "$STUB_DESTROY_LOG"
     printf '%s\n' '{"schema_version":1,"state":"absent"}' > "$entry/.stub-state.json"
     exit 0
 fi
@@ -126,8 +132,20 @@ STUB
 cat > "$STUB_BIN_DIR/aws" <<'STUB'
 #!/bin/bash
 set -euo pipefail
+printf '%s\n' "$*" >> "$STUB_AWS_LOG"
+
+if [ "${1:-} ${2:-}" = 'configure export-credentials' ]; then
+    [ -z "${AWS_PROFILE+x}${AWS_DEFAULT_PROFILE+x}${AWS_ACCESS_KEY_ID+x}${AWS_SECRET_ACCESS_KEY+x}${AWS_SESSION_TOKEN+x}${AWS_SECURITY_TOKEN+x}${AWS_CREDENTIAL_EXPIRATION+x}" ] || exit 65
+    [ "$#" -eq 6 ] && [ "$3" = --profile ] && [ "$5 $6" = '--format env' ] || exit 64
+    printf 'export AWS_ACCESS_KEY_ID=FAKEKEY-%s\n' "$4"
+    printf '%s\n' 'export AWS_SECRET_ACCESS_KEY=FAKESECRETVALUE0123456789' \
+        'export AWS_SESSION_TOKEN=FAKESESSIONTOKEN'
+    exit 0
+fi
 
 if [ "${1:-}" = "sts" ] && [ "${2:-}" = "get-caller-identity" ]; then
+    [ -n "${AWS_PROFILE:-}" ] || exit 65
+    [ -z "${AWS_DEFAULT_PROFILE+x}${AWS_ACCESS_KEY_ID+x}${AWS_SECRET_ACCESS_KEY+x}${AWS_SESSION_TOKEN+x}${AWS_SECURITY_TOKEN+x}${AWS_CREDENTIAL_EXPIRATION+x}" ] || exit 65
     exit 0
 fi
 
@@ -148,18 +166,8 @@ export PATH="$STUB_BIN_DIR:$PATH"
 export _TEST_AWSCC_WASM="$TEST_TMP/carina-provider-awscc.wasm"
 : > "$_TEST_AWSCC_WASM"
 
-# The cleanup implementation calls this hook. Keeping it in the test avoids
-# invoking the AWS CLI.
-with_account_creds() {
-    local account="$1"
-    shift
-    (
-        unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_SECURITY_TOKEN
-        AWS_PROFILE="$account" "$@"
-    )
-}
-
 source "$SHARED_DIR/_run_registry.sh"
+carina_install_account_creds_shim
 
 TEST_COUNT=0
 
@@ -311,10 +319,14 @@ cp "$SHARED_DIR/_run_registry.sh" \
     "$renamed_clone/acceptance-tests/shared/_run_registry.sh"
 cp "$SHARED_DIR/_provider_env.sh" \
     "$renamed_clone/acceptance-tests/shared/_provider_env.sh"
+cp "$SHARED_DIR/_account_creds.sh" \
+    "$renamed_clone/acceptance-tests/shared/_account_creds.sh"
+mkdir -p "$renamed_clone/acceptance-tests/shared/bin"
+cp "$SHARED_DIR/bin/"* "$renamed_clone/acceptance-tests/shared/bin/"
 printf '%s\n' 'provider test {}' > "$renamed_source"
 if ! renamed_entry=$(
     unset CARINA_ACCEPTANCE_REPO
-    AWS_PROFILE="carina-test-004" \
+    CARINA_BIN="$STUB_REAL_BIN" AWS_PROFILE="carina-test-004" \
         CARINA_ACCEPTANCE_HOME="$renamed_home" \
         SCRIPT_DIR="$renamed_clone/acceptance-tests/custom-suite" \
         /bin/bash -c '
@@ -335,7 +347,7 @@ case "$renamed_entry" in
 esac
 if ! renamed_cleanup_output=$(
     unset CARINA_ACCEPTANCE_REPO
-    CARINA_ACCEPTANCE_HOME="$renamed_home" \
+    CARINA_ACCEPTANCE_HOME="$renamed_home" CARINA_BIN="$STUB_REAL_BIN" \
         /bin/bash "$renamed_clone/acceptance-tests/run-tests.sh" cleanup 2>&1
     ); then
     fail "run-tests.sh cleanup in renamed clone failed: $renamed_cleanup_output"
@@ -402,6 +414,9 @@ cp "$RUN_TESTS" "$standalone_root/acceptance-tests/run-tests.sh"
 cp "$SHARED_DIR/_run_registry.sh" "$standalone_root/acceptance-tests/shared/_run_registry.sh"
 cp "$SHARED_DIR/_previous_release.sh" "$standalone_root/acceptance-tests/shared/_previous_release.sh"
 cp "$SHARED_DIR/_provider_env.sh" "$standalone_root/acceptance-tests/shared/_provider_env.sh"
+cp "$SHARED_DIR/_account_creds.sh" "$standalone_root/acceptance-tests/shared/_account_creds.sh"
+mkdir -p "$standalone_root/acceptance-tests/shared/bin"
+cp "$SHARED_DIR/bin/"* "$standalone_root/acceptance-tests/shared/bin/"
 printf '%s\n' 'version = "0.0.0"' > "$standalone_root/Cargo.toml"
 printf '%s\n' 'provider awscc {' '}' \
     > "$standalone_root/acceptance-tests/sample/basic.crn"
@@ -415,7 +430,7 @@ printf '%s\n' \
 chmod +x "$standalone_root/bin/git"
 if ! standalone_validate_output=$(
     unset CARINA_ACCEPTANCE_REPO
-    PATH="$standalone_root/bin:$PATH" STUB_GIT_LOG="$standalone_git_log" \
+    PATH="$standalone_root/bin:$PATH" STUB_GIT_LOG="$standalone_git_log" CARINA_BIN="$STUB_REAL_BIN" \
         /bin/bash "$standalone_root/acceptance-tests/run-tests.sh" validate sample/basic 2>&1
     ); then
     fail "validate outside a git checkout failed: $standalone_validate_output"

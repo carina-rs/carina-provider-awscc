@@ -21,10 +21,31 @@ fail() {
 mkdir -p "$WORK_DIR/bin"
 cat > "$WORK_DIR/bin/carina" <<'STUB'
 #!/bin/bash
+[ -z "${AWS_PROFILE+x}${AWS_DEFAULT_PROFILE+x}" ] || exit 80
+[ "${AWS_ACCESS_KEY_ID:-}" = ASIAFAKEFAKEFAKEFAKE ] || exit 81
+[ "${AWS_SECRET_ACCESS_KEY:-}" = FAKESECRETVALUE0123456789 ] || exit 81
+[ "${AWS_SESSION_TOKEN:-}" = FAKESESSIONTOKEN ] || exit 81
 printf '%s\n' "$*" >> "$CARINA_LOG"
 exit 1
 STUB
 chmod +x "$WORK_DIR/bin/carina"
+
+cat > "$WORK_DIR/bin/aws" <<'STUB'
+#!/bin/bash
+[ "$*" = 'configure export-credentials --profile carina-test-000 --format env' ] || exit 64
+printf '%s\n' 'export AWS_ACCESS_KEY_ID=ASIAFAKEFAKEFAKEFAKE' \
+    'export AWS_SECRET_ACCESS_KEY=FAKESECRETVALUE0123456789' \
+    'export AWS_SESSION_TOKEN=FAKESESSIONTOKEN'
+STUB
+chmod +x "$WORK_DIR/bin/aws"
+# Registry metadata needs a process start time; keep this test independent of ps access.
+cat > "$WORK_DIR/bin/ps" <<'STUB'
+#!/bin/bash
+[ "$#" -eq 4 ] && [ "$1 $2 $3" = '-o lstart= -p' ] && [[ "$4" =~ ^[0-9]+$ ]] || exit 64
+printf '%s\n' ' Fri Oct 30 05:00:00 2026 '
+STUB
+chmod +x "$WORK_DIR/bin/ps"
+export PATH="$WORK_DIR/bin:$PATH"
 
 export CARINA_BIN="$WORK_DIR/bin/carina"
 export _TEST_AWSCC_WASM="$WORK_DIR/awscc.wasm"

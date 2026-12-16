@@ -1,6 +1,6 @@
 #!/bin/bash
 # Exercise the real multi-step runner control flow with stubbed dependencies.
-# No AWS profile, AWS CLI, cargo, or real carina invocation is needed.
+# AWS and carina are fakes; no network or builds are needed.
 # Optional arguments: suite substring, exact failure scenario.
 
 set -euo pipefail
@@ -11,12 +11,16 @@ SCENARIO_FILTER="${2:-}"
 TEST_TMP="$(mktemp -d)"
 trap 'rm -rf "$TEST_TMP"' EXIT
 export TEST_TMP
-mkdir -p "$TEST_TMP/acceptance-tests/shared"
+mkdir -p "$TEST_TMP/acceptance-tests/shared/bin" "$TEST_TMP/bin"
 cp "$SCRIPT_DIR/../shared/_previous_release.sh" "$TEST_TMP/acceptance-tests/shared/_previous_release.sh"
+cp "$SCRIPT_DIR/../shared/_account_creds.sh" "$TEST_TMP/acceptance-tests/shared/_account_creds.sh"
+cp "$SCRIPT_DIR/../shared/bin/"* "$TEST_TMP/acceptance-tests/shared/bin/"
+export AWS_PROFILE=offline-test
 
 cat > "$TEST_TMP/acceptance-tests/shared/_helpers.sh" <<'STUB'
 source "$TEST_TMP/acceptance-tests/shared/_previous_release.sh"
 CARINA_BIN="$TEST_TMP/carina-stub"
+carina_install_account_creds_shim
 ACTIVE_WORK_DIR=""
 INJECTION_INDEX=0
 REGISTRATION_INDEX=0
@@ -163,6 +167,12 @@ awk '
 
 cat > "$TEST_TMP/carina-stub" <<'STUB'
 #!/bin/bash
+[ -z "${AWS_PROFILE+x}${AWS_DEFAULT_PROFILE+x}${AWS_SECURITY_TOKEN+x}" ] || exit 80
+[ "${AWS_ACCESS_KEY_ID:-}" = ASIAFAKEFAKEFAKEFAKE ] || exit 81
+[ "${AWS_SECRET_ACCESS_KEY:-}" = FAKESECRETVALUE0123456789 ] || exit 82
+[ "${AWS_SESSION_TOKEN:-}" = FAKESESSIONTOKEN ] || exit 83
+[ "${AWS_CONFIG_FILE:-}" = /dev/null ] || exit 84
+[ "${AWS_SHARED_CREDENTIALS_FILE:-}" = /dev/null ] || exit 84
 echo "$1" >> "$CASE_LOG"
 case "$1" in
     init) [ "$FAIL_AT" != init ] ;;
@@ -191,6 +201,26 @@ esac
 STUB
 chmod +x "$TEST_TMP/carina-stub"
 
+cat > "$TEST_TMP/bin/aws" <<'STUB'
+#!/bin/bash
+printf '%s\n' "$*" >> "$TEST_TMP/aws.log"
+[ "$*" = 'configure export-credentials --profile offline-test --format env' ] || exit 64
+printf '%s\n' 'export AWS_ACCESS_KEY_ID=ASIAFAKEFAKEFAKEFAKE' \
+    'export AWS_SECRET_ACCESS_KEY=FAKESECRETVALUE0123456789' \
+    'export AWS_SESSION_TOKEN=FAKESESSIONTOKEN'
+STUB
+chmod +x "$TEST_TMP/bin/aws"
+# Exercise the external timeout branch: it can execute a shim, but not a function.
+cat > "$TEST_TMP/bin/timeout" <<'STUB'
+#!/bin/bash
+[[ "$1" =~ ^[0-9]+$ ]] || exit 64
+shift
+[ -x "$1" ] || exit 65
+exec "$@"
+STUB
+chmod +x "$TEST_TMP/bin/timeout"
+export PATH="$TEST_TMP/bin:$PATH"
+
 fail() {
     echo "FAIL: $SUITE ($FAIL_AT): $*" >&2
     cat "$CASE_DIR/output" >&2
@@ -203,18 +233,7 @@ for SUITE in tag_deletion attribute_removal in_place_update create_before_destro
     runner_dir="$TEST_TMP/acceptance-tests/$SUITE"
     mkdir -p "$runner_dir"
     cp "$SCRIPT_DIR/../$SUITE/"*.crn "$runner_dir/"
-    # Replace only authentication in the copy; retain the runner's functions,
-    # top-level calls, errexit setting, summary, and exit status.
-    # shellcheck disable=SC2016
-    awk '
-        /^with_account_creds\(\) \{$/ {
-            print "with_account_creds() { \"$@\"; }"
-            skipping = 1
-            next
-        }
-        skipping && /^\}/ { skipping = 0; next }
-        !skipping { print }
-    ' "$SCRIPT_DIR/../$SUITE/run.sh" > "$runner_dir/run.sh"
+    cp "$SCRIPT_DIR/../$SUITE/run.sh" "$runner_dir/run.sh"
     case "$SUITE" in
         tag_deletion) expected=8; destroy_attempts=16 ;;
         attribute_removal) expected=3; destroy_attempts=12 ;;
@@ -372,8 +391,7 @@ if [ -z "$SUITE_FILTER" ] || [[ "$SUITE" == *"$SUITE_FILTER"* ]]; then
     runner_dir="$TEST_TMP/acceptance-tests/$SUITE"
     mkdir -p "$runner_dir"
     cp "$SCRIPT_DIR/../$SUITE/"*.crn "$runner_dir/"
-    overrides="with_account_creds generate_certificate import_certificate assert_updated_listener assert_listener_gone assert_load_balancer_gone assert_target_group_gone delete_certificate_with_retries plan_in_place_update"
-    # Preserve literal profile expansions when replacing authentication checks.
+    overrides="generate_certificate import_certificate assert_updated_listener assert_listener_gone assert_load_balancer_gone assert_target_group_gone delete_certificate_with_retries plan_in_place_update"
     # Retain the real step2 plan under an alias for fixture-driven scenarios.
     # shellcheck disable=SC2016
     awk -v overrides="$overrides" '
@@ -385,8 +403,7 @@ if [ -z "$SUITE_FILTER" ] || [[ "$SUITE" == *"$SUITE_FILTER"* ]]; then
             name = $1
             sub(/\(\)$/, "", name)
             if (name in replace) {
-                if (name == "with_account_creds") print name "() { \"$@\"; }"
-                else print name "() { stub_dependency " name " \"$@\"; }"
+                print name "() { stub_dependency " name " \"$@\"; }"
                 if (name == "plan_in_place_update") {
                     print "real_" $0
                     next
@@ -397,9 +414,7 @@ if [ -z "$SUITE_FILTER" ] || [[ "$SUITE" == *"$SUITE_FILTER"* ]]; then
         }
         skipping && /^\}/ { skipping = 0; next }
         !skipping { print }
-    ' "$SCRIPT_DIR/../$SUITE/run.sh" | sed \
-        -e 's/${AWS_PROFILE:-}/${AWS_PROFILE:-stub}/g' \
-        -e 's/with AWS_PROFILE=\$AWS_PROFILE/with stubbed credentials/g' > "$runner_dir/run.sh"
+    ' "$SCRIPT_DIR/../$SUITE/run.sh" > "$runner_dir/run.sh"
 
     scenarios="none registration init apply plan release injection swap destroy plan_in_place_update assert_updated_listener generate_certificate import_certificate certificate_delayed"
     scenarios="$scenarios plan_known_4469 plan_known_4469_reordered plan_unexpected_diff plan_other_attribute plan_two_resources"

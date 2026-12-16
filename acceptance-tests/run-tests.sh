@@ -23,9 +23,10 @@
 # is still active or belongs to another host. Cleanup/destroy failures use 1.
 #
 # AWS authentication:
-#   The Carina host resolves the selected AWS_PROFILE and refreshes credentials
-#   through the AWS SDK chain during long-running operations. It never starts
-#   an interactive login. If an SSO session has expired, run:
+#   The runner expands each account profile with aws configure export-credentials
+#   into the environment of every carina invocation. Carina never receives AWS_PROFILE.
+#   Keys stay fixed during each invocation; expiring sessions can fail long applies. Re-run aws sso login before long runs.
+#   If an SSO session has expired, run:
 #     aws sso login --profile <profile>
 #
 # For validate, no AWS credentials are needed.
@@ -68,6 +69,7 @@ PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 # The shared registry implementation is side-effect-free. Repository identity
 # is resolved only if a stateful command actually accesses the registry.
+source "$SCRIPT_DIR/shared/_account_creds.sh"
 source "$SCRIPT_DIR/shared/_run_registry.sh"
 
 # ── Parse options ─────────────────────────────────────────────────────
@@ -117,6 +119,8 @@ set -- ${ARGS[@]+"${ARGS[@]}"}
 COMMAND="${1:-validate}"
 shift || true
 FILTERS=("$@")
+
+unset AWS_PROFILE AWS_DEFAULT_PROFILE
 
 # ── Build account list ────────────────────────────────────────────────
 ALL_ACCOUNTS=(
@@ -238,20 +242,6 @@ case "$COMMAND" in
         exit 1
         ;;
 esac
-
-# Select a profile for the Carina host or AWS CLI. Each resolves and refreshes
-# credentials through its own chain; no credential export is needed.
-#
-# Usage: with_account_creds <account> <cmd> [args...]
-with_account_creds() {
-    local account="$1"
-    shift
-    (
-        # Inherited static keys must not override the selected account profile.
-        unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_SECURITY_TOKEN
-        AWS_PROFILE="$account" "$@"
-    )
-}
 
 # release_registered_entry: state-check and release an entry, or emit a stable
 # RETAINED line that the top-level summary can collect.
@@ -380,7 +370,7 @@ deep_cleanup_enumerate() {
         return 0
     fi
 
-    if enumeration_output=$(with_account_creds "$account" "$@" 2>&9); then
+    if enumeration_output=$(with_account_profile "$account" "$@" 2>&9); then
         enumeration_succeeded=1
     else
         enumeration_status=$?
@@ -420,7 +410,7 @@ _deep_cleanup_delete() {
 
     local delete_output
     local delete_status
-    if delete_output=$(with_account_creds "$account" "$@" 2>&1); then
+    if delete_output=$(with_account_profile "$account" "$@" 2>&1); then
         printf -v "$result_variable" '%s' "1"
     else
         delete_status=$?
@@ -1821,6 +1811,7 @@ if [ ! -f "$CARINA_BIN" ]; then
     echo "ERROR: carina binary not found at $CARINA_BIN"
     exit 1
 fi
+carina_install_account_creds_shim
 
 # ── Provider source injection and local-provider trust ───────────────
 # This runs after the provider build because carina rejects grants for missing
@@ -1891,7 +1882,7 @@ if [ "$COMMAND" = "deep-cleanup" ]; then
     for SLOT in $(seq 0 $((NUM_ACCOUNTS - 1))); do
         ACCOUNT="${ACCOUNTS[$SLOT]}"
         echo "  Authenticating $ACCOUNT..."
-        if ! with_account_creds "$ACCOUNT" aws sts get-caller-identity >/dev/null 2>&1; then
+        if ! with_account_profile "$ACCOUNT" aws sts get-caller-identity >/dev/null 2>&1; then
             echo "  WARNING: Failed to pre-authenticate $ACCOUNT"
         fi
     done
@@ -1996,7 +1987,7 @@ if [ "$COMMAND" = "full" ]; then
     for SLOT in $(seq 0 $((NUM_ACCOUNTS - 1))); do
         ACCOUNT="${ACCOUNTS[$SLOT]}"
         echo "  Authenticating $ACCOUNT..."
-        if ! with_account_creds "$ACCOUNT" aws sts get-caller-identity >/dev/null 2>&1; then
+        if ! with_account_profile "$ACCOUNT" aws sts get-caller-identity >/dev/null 2>&1; then
             echo "  WARNING: Failed to pre-authenticate $ACCOUNT"
         fi
     done

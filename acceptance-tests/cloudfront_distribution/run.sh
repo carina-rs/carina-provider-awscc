@@ -16,19 +16,6 @@ TOTAL_PASSED=0
 TOTAL_FAILED=0
 ACTIVE_WORK_DIR=""
 
-with_account_creds() {
-    local account="${AWS_PROFILE:-}"
-    if [ -z "$account" ]; then
-        echo "ERROR: AWS_PROFILE is not set; cannot resolve credentials" >&2
-        return 1
-    fi
-    (
-        # Inherited static keys must not override the selected account profile.
-        unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_SECURITY_TOKEN
-        AWS_PROFILE="$account" "$@"
-    )
-}
-
 run_with_timeout() {
     local seconds="$1"
     shift
@@ -66,7 +53,7 @@ plan_verify() {
     printf "  %-55s " "plan-verify"
     local output
     local rc=0
-    output=$(cd "$work_dir" && with_account_creds run_with_timeout 3600 "$CARINA_BIN" plan --detailed-exitcode . 2>&1) || rc=$?
+    output=$(cd "$work_dir" && run_with_timeout 3600 "$CARINA_BIN" plan --detailed-exitcode . 2>&1) || rc=$?
 
     if [ $rc -eq 0 ]; then
         echo "OK"
@@ -85,12 +72,12 @@ plan_verify() {
 
 apply_distribution() {
     cd "$ACTIVE_WORK_DIR"
-    with_account_creds run_with_timeout 3600 "$CARINA_BIN" apply --auto-approve .
+    run_with_timeout 3600 "$CARINA_BIN" apply --auto-approve .
 }
 
 destroy_distribution() {
     cd "$ACTIVE_WORK_DIR"
-    with_account_creds run_with_timeout 3600 "$CARINA_BIN" destroy --auto-approve .
+    run_with_timeout 3600 "$CARINA_BIN" destroy --auto-approve .
 }
 
 cleanup() {
@@ -98,8 +85,8 @@ cleanup() {
         set +e
         echo ""
         echo "  Cleanup: destroying CloudFront distribution resources..."
-        (cd "$ACTIVE_WORK_DIR" && with_account_creds run_with_timeout 3600 "$CARINA_BIN" destroy --auto-approve . 2>&1)
-        (cd "$ACTIVE_WORK_DIR" && with_account_creds run_with_timeout 3600 "$CARINA_BIN" destroy --auto-approve . 2>&1)
+        (cd "$ACTIVE_WORK_DIR" && run_with_timeout 3600 "$CARINA_BIN" destroy --auto-approve . 2>&1)
+        (cd "$ACTIVE_WORK_DIR" && run_with_timeout 3600 "$CARINA_BIN" destroy --auto-approve . 2>&1)
         echo "  Registry entry retained after EXIT cleanup: $ACTIVE_WORK_DIR" >&2
         ACTIVE_WORK_DIR=""
     fi

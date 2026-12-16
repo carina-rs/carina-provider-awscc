@@ -13,9 +13,8 @@
 # The presence of this run.sh makes run-tests.sh skip the directory.
 #
 # AWS authentication:
-#   The Carina host resolves and refreshes the selected AWS_PROFILE credentials.
-#   It never starts an interactive login. If an SSO session has expired, run
-#   `aws sso login --profile <profile>`.
+#   The harness exports the AWS_PROFILE account's credentials for each carina
+#   invocation. If the SSO session expired, run `aws sso login --profile <profile>`.
 
 set -e
 
@@ -23,20 +22,6 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 
 source "$SCRIPT_DIR/../shared/_helpers.sh"
-
-# Run with the selected profile, letting the host resolve and refresh credentials.
-with_account_creds() {
-    local account="${AWS_PROFILE:-}"
-    if [ -z "$account" ]; then
-        echo "ERROR: AWS_PROFILE is not set; cannot resolve credentials" >&2
-        return 1
-    fi
-    (
-        # Inherited static keys must not override the selected account profile.
-        unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_SECURITY_TOKEN
-        AWS_PROFILE="$account" "$@"
-    )
-}
 
 echo "allowed_account_ids guard negative acceptance test"
 echo "════════════════════════════════════════"
@@ -53,7 +38,7 @@ ACTIVE_WORK_DIR="$WORK_DIR"
 
 # carina init must succeed — the guard fires during apply, not init.
 printf "  %-55s " "init"
-if (cd "$WORK_DIR" && with_account_creds "$CARINA_BIN" init . >/dev/null 2>&1); then
+if (cd "$WORK_DIR" && "$CARINA_BIN" init . >/dev/null 2>&1); then
     echo "OK"
     PASSED=$((PASSED + 1))
 else
@@ -65,7 +50,7 @@ fi
 # apply MUST fail fast. Capture exit code and output.
 printf "  %-55s " "apply rejected (non-zero exit)"
 set +e
-APPLY_OUTPUT=$(cd "$WORK_DIR" && with_account_creds "$CARINA_BIN" apply --auto-approve . 2>&1)
+APPLY_OUTPUT=$(cd "$WORK_DIR" && "$CARINA_BIN" apply --auto-approve . 2>&1)
 APPLY_RC=$?
 set -e
 
