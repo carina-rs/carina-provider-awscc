@@ -185,7 +185,7 @@ async fn dynamodb_table_create_then_read_round_trips_list_of_struct_fields() {
             string("arn:aws:dynamodb:us-east-1:123456789012:table/jti-store"),
         ),
     ]);
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         read.attributes(),
         &expected,
         "read-back attributes must exactly match the full shaped DynamoDB table state"

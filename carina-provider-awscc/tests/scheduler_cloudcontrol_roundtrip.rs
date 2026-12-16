@@ -239,7 +239,7 @@ async fn schedule_group_and_default_group_schedule_round_trip() {
         .await
         .expect("scheduler.ScheduleGroup read should succeed");
     let read_group = common::found_state(read_group);
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         read_group.attributes().get("tags"),
         Some(
             &map([
@@ -255,11 +255,11 @@ async fn schedule_group_and_default_group_schedule_round_trip() {
         .await
         .expect("scheduler.Schedule read should succeed");
     let read_schedule = common::found_state(read_schedule);
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         read_schedule.attributes().get("group_name"),
         Some(&string(DEFAULT_GROUP_NAME).to_snapshot())
     );
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         read_schedule.attributes().get("schedule_expression"),
         Some(&string("rate(6 hours)").to_snapshot())
     );
@@ -268,12 +268,12 @@ async fn schedule_group_and_default_group_schedule_round_trip() {
     else {
         panic!("Schedule.target must round-trip as a map")
     };
-    assert_eq!(target.get("arn"), Some(&string(TARGET_ARN).to_snapshot()));
-    assert_eq!(
+    carina_core::assert_differ_eq!(target.get("arn"), Some(&string(TARGET_ARN).to_snapshot()));
+    carina_core::assert_differ_eq!(
         target.get("role_arn"),
         Some(&string(ROLE_ARN).to_snapshot())
     );
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         target.get("input"),
         Some(&string(TARGET_INPUT).to_snapshot())
     );

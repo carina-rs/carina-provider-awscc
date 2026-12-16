@@ -265,7 +265,7 @@ async fn cloudfront_function_create_then_read_preserves_config_and_runtime_alias
     else {
         panic!("function_config must round-trip as a map");
     };
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         function_config.get("comment"),
         Some(&string("Rewrite the registry root request").to_snapshot())
     );

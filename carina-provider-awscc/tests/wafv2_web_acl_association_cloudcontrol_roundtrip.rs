@@ -123,7 +123,7 @@ async fn web_acl_association_create_then_read_preserves_plain_string_properties(
     let read = common::found_state(read);
 
     assert_eq!(read.identifier(), &stored_identifier);
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         read.attributes(),
         &attributes([
             ("resource_arn", string(RESOURCE_ARN)),

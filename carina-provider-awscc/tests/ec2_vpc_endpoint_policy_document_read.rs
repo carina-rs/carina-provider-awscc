@@ -148,14 +148,14 @@ async fn ec2_vpc_endpoint_read_canonicalizes_scalar_policy_action_and_resource()
     }))
     .await;
 
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         statement.get("action"),
         Some(&Value::Concrete(ConcreteValue::StringList(vec![
             "s3:GetObject".to_string().into()
         ]))),
         "policy_document.statement[0].action must be canonicalized"
     );
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         statement.get("resource"),
         Some(&Value::Concrete(ConcreteValue::StringList(vec![
             "arn:aws:s3:::*".to_string().into()
@@ -177,7 +177,7 @@ async fn ec2_vpc_endpoint_read_canonicalizes_list_policy_action_and_resource() {
     }))
     .await;
 
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         statement.get("action"),
         Some(&Value::Concrete(ConcreteValue::StringList(vec![
             "s3:GetObject".to_string().into(),
@@ -185,7 +185,7 @@ async fn ec2_vpc_endpoint_read_canonicalizes_list_policy_action_and_resource() {
         ]))),
         "policy_document.statement[0].action must be canonicalized"
     );
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         statement.get("resource"),
         Some(&Value::Concrete(ConcreteValue::StringList(vec![
             "arn:aws:s3:::*".to_string().into(),

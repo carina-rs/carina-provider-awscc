@@ -1449,7 +1449,7 @@ mod tests {
         ] {
             let result: Result<CoreValue, _> = FiniteF64::new(number)
                 .map(|number| CoreValue::Concrete(ConcreteValue::Float(number)));
-            assert_eq!(result, Err(expected));
+            carina_core::assert_differ_eq!(result, Err(expected));
         }
     }
 
@@ -2346,13 +2346,13 @@ mod tests {
         )
         .expect("ordinary persisted values should decode");
 
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             decoded.as_provider_saved_attrs().get(&distribution_id),
             Some(&expected_distribution),
             "typed persisted decoding plus schema lifting must preserve strings, ints, floats, \
              bools, lists, and real-schema nested structs"
         );
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             decoded.as_provider_saved_attrs().get(&policy_id),
             Some(&expected_policy),
             "schema lifting must reconstruct the StringList wire shape for a real \

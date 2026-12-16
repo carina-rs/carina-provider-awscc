@@ -658,7 +658,7 @@ fn deferred_interpolated_role_names_validate_constraints_after_resolution() {
                 resolve_ref_value_with_config(&authored, &bindings, session)
             })
             .unwrap();
-            assert_eq!(resolved, string(&format!("{value}{suffix}")));
+            carina_core::assert_differ_eq!(resolved, string(&format!("{value}{suffix}")));
             let checked = check_type_expr_value(expected, &resolved, &context, expression)
                 .require_provider_schemas();
             assert_eq!(

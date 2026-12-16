@@ -292,14 +292,14 @@ async fn budgets_budget_create_then_read_preserves_recursive_expression_and_noti
     let Some(Value::Concrete(ConcreteValue::Map(limit))) = budget.get("budget_limit") else {
         panic!("budget_limit must round-trip as a map");
     };
-    assert_eq!(limit.get("amount"), Some(&float(5.25).to_snapshot()));
-    assert_eq!(limit.get("unit"), Some(&string("USD").to_snapshot()));
-    assert_eq!(
+    carina_core::assert_differ_eq!(limit.get("amount"), Some(&float(5.25).to_snapshot()));
+    carina_core::assert_differ_eq!(limit.get("unit"), Some(&string("USD").to_snapshot()));
+    carina_core::assert_differ_eq!(
         budget.get("filter_expression"),
         Some(&filter_expression(string).to_snapshot())
     );
 
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         read.attributes().get("notifications_with_subscribers"),
         Some(
             &list([map([
@@ -323,7 +323,7 @@ async fn budgets_budget_create_then_read_preserves_recursive_expression_and_noti
             .to_snapshot()
         )
     );
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         read.attributes().get("tags"),
         Some(&map([("Project", string("carina-registry"))]).to_snapshot())
     );
@@ -379,7 +379,7 @@ async fn assert_budget_tags_round_trip(resource: Resource, environment: &str) {
     let (provider, cloudcontrol) = winterbaume_provider().await;
     let registry = carina_provider_awscc::schemas::schema_registry();
     let expected = map([("team", string("carina")), ("env", string(environment))]);
-    assert_eq!(resource.get_attr("tags"), Some(&expected));
+    carina_core::assert_differ_eq!(resource.get_attr("tags"), Some(&expected));
     assert!(!resource.attributes.contains_key("resource_tags"));
 
     let id = resource.id.clone();
@@ -424,7 +424,7 @@ async fn assert_budget_tags_round_trip(resource: Resource, environment: &str) {
         .await
         .unwrap(),
     );
-    assert_eq!(read.attributes().get("tags"), Some(&expected.to_snapshot()));
+    carina_core::assert_differ_eq!(read.attributes().get("tags"), Some(&expected.to_snapshot()));
     assert!(!read.attributes().contains_key("resource_tags"));
 
     let current = read.into_state_for_writeback();

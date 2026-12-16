@@ -96,7 +96,7 @@ fn role_name_checks_the_whole_value_length_and_reserved_prefix() {
         .into_iter()
         .find(|(name, _)| *name == "role_name")
         .map(|(_, value)| value.clone());
-    assert_eq!(default, Some(string("OrganizationAccountAccessRole")));
+    carina_core::assert_differ_eq!(default, Some(string("OrganizationAccountAccessRole")));
     let RawShape::String {
         identity_layer:
             StringIdentityParts {

@@ -367,11 +367,11 @@ async fn response_headers_policy_create_then_read_preserves_nested_headers() {
     else {
         panic!("response_headers_policy_config must round-trip as a map");
     };
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         policy_config.get("name"),
         Some(&string(POLICY_NAME).to_snapshot())
     );
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         policy_config.get("comment"),
         Some(&string(POLICY_COMMENT).to_snapshot())
     );
@@ -380,11 +380,11 @@ async fn response_headers_policy_create_then_read_preserves_nested_headers() {
     else {
         panic!("cors_config must round-trip as a map");
     };
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         cors_config.get("access_control_allow_credentials"),
         Some(&bool_(false).to_snapshot())
     );
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         cors_config.get("origin_override"),
         Some(&bool_(true).to_snapshot())
     );
@@ -394,7 +394,7 @@ async fn response_headers_policy_create_then_read_preserves_nested_headers() {
     else {
         panic!("access_control_allow_headers must round-trip as a map");
     };
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         allow_headers.get("items"),
         Some(&list([string("*")]).to_snapshot())
     );
@@ -404,7 +404,7 @@ async fn response_headers_policy_create_then_read_preserves_nested_headers() {
     else {
         panic!("access_control_allow_origins must round-trip as a map");
     };
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         allow_origins.get("items"),
         Some(&list([string("https://example.com")]).to_snapshot())
     );
@@ -461,11 +461,11 @@ async fn response_headers_policy_create_then_read_preserves_nested_headers() {
     else {
         panic!("content_security_policy must round-trip as a map");
     };
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         content_security_policy.get("content_security_policy"),
         Some(&string(CONTENT_SECURITY_POLICY).to_snapshot())
     );
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         content_security_policy.get("override"),
         Some(&bool_(true).to_snapshot())
     );
@@ -475,7 +475,7 @@ async fn response_headers_policy_create_then_read_preserves_nested_headers() {
     else {
         panic!("content_type_options must round-trip as a map");
     };
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         content_type_options.get("override"),
         Some(&bool_(true).to_snapshot())
     );

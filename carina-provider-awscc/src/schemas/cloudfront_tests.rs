@@ -234,7 +234,7 @@ fn all_seven_ttls_retain_cfn_numbers_and_round_trip_fractions() {
                 schema.as_schema().defs(),
             )
             .unwrap();
-            assert_eq!(read, int(value), "{path}");
+            carina_core::assert_differ_eq!(read, int(value), "{path}");
             let canonical = ttl.canonicalize_state(read).into_present().unwrap();
             let wire = dsl_value_to_aws_with_defs(
                 &crate::test_support::diagnostics(),
@@ -258,7 +258,7 @@ fn all_seven_ttls_retain_cfn_numbers_and_round_trip_fractions() {
                 schema.as_schema().defs(),
             )
             .unwrap();
-            assert_eq!(read, float(value));
+            carina_core::assert_differ_eq!(read, float(value));
             let canonical = ttl.canonicalize_state(read).into_present().unwrap();
             assert_eq!(
                 dsl_value_to_aws_with_defs(

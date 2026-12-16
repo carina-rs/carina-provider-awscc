@@ -401,7 +401,7 @@ async fn provider_reads_preserve_noncanonical_kms_values() {
         let ReadOutcome::Found { state } = outcome else {
             panic!("mock must return found state")
         };
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             state.attributes()[slot.field],
             string("arn:aws:kms:us-east-1:123456789012:key/x").to_snapshot()
         );
@@ -413,7 +413,7 @@ async fn provider_reads_preserve_noncanonical_kms_values() {
             )
             .into_iter()
             .collect();
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             canonical[slot.field],
             string("arn:aws:kms:us-east-1:123456789012:key/x").to_snapshot(),
         );

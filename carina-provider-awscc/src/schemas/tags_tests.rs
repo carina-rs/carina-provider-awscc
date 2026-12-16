@@ -385,7 +385,10 @@ async fn default_tags_merge_into_typed_maps_and_core_revalidates_new_entries() {
             )])));
             if valid {
                 let ready = result.unwrap_or_else(|error| panic!("{resource_type}: {error}"));
-                assert_eq!(ready.as_resource().attributes.get("tags"), Some(&expected));
+                carina_core::assert_differ_eq!(
+                    ready.as_resource().attributes.get("tags"),
+                    Some(&expected)
+                );
             } else {
                 let error = result
                     .expect_err("merged default tags must satisfy the Tag schema")

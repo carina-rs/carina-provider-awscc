@@ -251,15 +251,15 @@ async fn sns_subscription_typed_policies_round_trip_and_server_default_has_no_di
         .expect("sns.Subscription read through Provider::read should succeed");
     let read = common::found_state(read);
 
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         read.attributes().get("topic_arn"),
         Some(&string(TOPIC_ARN).to_snapshot())
     );
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         read.attributes().get("protocol"),
         Some(&string("sqs").to_snapshot())
     );
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         read.attributes().get("endpoint"),
         Some(&string(ENDPOINT_ARN).to_snapshot())
     );
@@ -273,12 +273,12 @@ async fn sns_subscription_typed_policies_round_trip_and_server_default_has_no_di
     else {
         panic!("delivery_policy must read as a struct map");
     };
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         delivery_read.get("guaranteed"),
         Some(&bool_value(false).to_snapshot()),
         "measured Cloud Control read-back adds guaranteed=false"
     );
-    assert_eq!(
+    carina_core::assert_differ_eq!(
         read.attributes().get("raw_message_delivery"),
         Some(&bool_value(true).to_snapshot())
     );
