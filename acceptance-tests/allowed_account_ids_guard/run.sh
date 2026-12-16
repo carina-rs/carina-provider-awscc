@@ -64,13 +64,13 @@ else
 fi
 
 # The error must name the guard and the expected all-zeros account.
-printf "  %-55s " "error names 'allowed_account_ids'"
-if echo "$APPLY_OUTPUT" | grep -q "allowed_account_ids"; then
+printf "  %-55s " "error names allowed_account_ids with 000000000000"
+if echo "$APPLY_OUTPUT" | grep -Eq '000000000000.*allowed_account_ids|allowed_account_ids.*000000000000'; then
     echo "OK"
     PASSED=$((PASSED + 1))
 else
     echo "FAIL"
-    echo "  ERROR: output did not contain 'allowed_account_ids':"
+    echo "  ERROR: output did not contain 'allowed_account_ids' and 000000000000 on the same line:"
     echo "$APPLY_OUTPUT" | sed 's/^/    /'
     FAILED=$((FAILED + 1))
 fi
