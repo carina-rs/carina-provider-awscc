@@ -149,13 +149,6 @@ mod guest {
         ) -> Result<SdkDeleteOutcome<Self::DeleteToken>, proto::ProviderError> {
             unreachable!("this fixture only polls read-back continuations")
         }
-        fn required_permissions(
-            &self,
-            id: &proto::ResourceId,
-            op: carina_plugin_sdk::PlanOp,
-        ) -> Result<Vec<String>, proto::ProviderError> {
-            unreachable!("this fixture only polls read-back continuations")
-        }
     }
 
     include!("../src/main.rs");

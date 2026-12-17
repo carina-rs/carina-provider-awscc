@@ -79,7 +79,7 @@ const DELETE_RETRY_MAX_DELAY_SECS: u64 = 120;
 /// Carries the `allowed_account_ids` / `forbidden_account_ids` guard
 /// lists (both empty = "no check") and, when present, a parsed
 /// `assume_role` block that layers a guarded STS credentials provider on top
-/// of base credentials (host-supplied on wasm32, the default chain natively).
+/// of base credentials from the declared key attributes.
 #[derive(Debug, Default, Clone)]
 pub struct AwsccProviderConfig {
     pub allowed_account_ids: Vec<String>,
@@ -106,13 +106,6 @@ pub struct AwsccProvider {
 }
 
 impl AwsccProvider {
-    /// Create a new AwsccProvider for the specified region with no
-    /// account guard. Convenience wrapper for tests and other callers
-    /// that do not need `allowed_account_ids` / `forbidden_account_ids`.
-    pub async fn new(region: &str, diagnostics: carina_plugin_sdk::ProviderDiagnostics) -> Self {
-        Self::new_with_config(region, &AwsccProviderConfig::default(), diagnostics).await
-    }
-
     /// Create a new AwsccProvider for the specified region, applying
     /// the account-guard policy in `cfg`.
     ///
@@ -127,8 +120,10 @@ impl AwsccProvider {
         region: &str,
         cfg: &AwsccProviderConfig,
         diagnostics: carina_plugin_sdk::ProviderDiagnostics,
+        source: carina_aws_types::AwsCredentialsSource,
     ) -> Self {
-        let config = BoundedSdkConfig::load(region, cfg.assume_role.as_ref(), diagnostics).await;
+        let config =
+            BoundedSdkConfig::load(region, cfg.assume_role.as_ref(), diagnostics, source).await;
         Self::from_sdk_config(config, cfg).await
     }
 

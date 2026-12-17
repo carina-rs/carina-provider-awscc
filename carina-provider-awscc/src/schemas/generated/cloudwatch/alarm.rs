@@ -426,29 +426,3 @@ pub fn enum_valid_values() -> (
         ],
     )
 }
-
-/// Returns the IAM permissions declared by the CloudFormation handler for this operation.
-pub fn required_permissions(op: carina_core::effect::PlanOp) -> &'static [&'static str] {
-    match op {
-        carina_core::effect::PlanOp::Create => &[
-            "cloudwatch:PutMetricAlarm",
-            "cloudwatch:DescribeAlarms",
-            "cloudwatch:TagResource",
-            "cloudwatch:ListTagsForResource",
-        ],
-        carina_core::effect::PlanOp::Read => &[
-            "cloudwatch:DescribeAlarms",
-            "cloudwatch:ListTagsForResource",
-        ],
-        carina_core::effect::PlanOp::Update => &[
-            "cloudwatch:PutMetricAlarm",
-            "cloudwatch:DescribeAlarms",
-            "cloudwatch:TagResource",
-            "cloudwatch:UntagResource",
-            "cloudwatch:ListTagsForResource",
-        ],
-        carina_core::effect::PlanOp::Delete => {
-            &["cloudwatch:DeleteAlarms", "cloudwatch:DescribeAlarms"]
-        }
-    }
-}

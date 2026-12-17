@@ -78,8 +78,8 @@ cat > "$STUB_BIN" <<'STUB'
 set -euo pipefail
 
 printf 'call\n' >> "$CALL_LOG"
-if [ "${CARINA_TRUST_LOCAL_PROVIDER:-}" != "$EXPECTED_TRUST_GRANT" ]; then
-    echo "missing trust grant: ${CARINA_TRUST_LOCAL_PROVIDER:-<unset>}" >&2
+if [ "${CARINA_ACCEPT_CREDENTIALS:-}" != "$EXPECTED_ACCEPT_CREDENTIALS" ]; then
+    echo "missing credential acceptance: ${CARINA_ACCEPT_CREDENTIALS:-<unset>}" >&2
     exit 1
 fi
 if [ "${CARINA_ACCEPT_EGRESS:-}" != "$EXPECTED_ACCEPT_EGRESS" ]; then
@@ -157,11 +157,11 @@ assert_helper_failure() {
     export CARINA_BIN="$STUB_BIN"
     export _TEST_AWSCC_WASM="$AWSCC_WASM"
     export CALL_LOG
-    unset CARINA_ACCEPT_EGRESS CARINA_TRUST_LOCAL_PROVIDER
+    unset CARINA_ACCEPT_EGRESS CARINA_ACCEPT_CREDENTIALS CARINA_TRUST_LOCAL_PROVIDER
     export EXPECTED_STATE_DIR="$STATE_DIR"
     export EXPECTED_STATE_JSON="$STATE_JSON"
     export EXPECTED_ACCEPT_EGRESS="file://$AWSCC_WASM"
-    export EXPECTED_TRUST_GRANT="$AWSCC_WASM=aws"
+    export EXPECTED_ACCEPT_CREDENTIALS="file://$AWSCC_WASM"
 
     source "$HELPERS_SH"
 

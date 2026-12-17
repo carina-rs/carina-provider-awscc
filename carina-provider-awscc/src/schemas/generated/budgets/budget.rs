@@ -329,30 +329,3 @@ pub fn enum_valid_values() -> (
         ],
     )
 }
-
-/// Returns the IAM permissions declared by the CloudFormation handler for this operation.
-pub fn required_permissions(op: carina_core::effect::PlanOp) -> &'static [&'static str] {
-    match op {
-        carina_core::effect::PlanOp::Create => &[
-            "aws-portal:ModifyBilling",
-            "budgets:ModifyBudget",
-            "budgets:TagResource",
-        ],
-        carina_core::effect::PlanOp::Read => &[
-            "aws-portal:ViewBilling",
-            "budgets:ListTagsForResource",
-            "budgets:ViewBudget",
-        ],
-        carina_core::effect::PlanOp::Update => &[
-            "aws-portal:ModifyBilling",
-            "aws-portal:ViewBilling",
-            "budgets:ListTagsForResource",
-            "budgets:ModifyBudget",
-            "budgets:TagResource",
-            "budgets:UntagResource",
-        ],
-        carina_core::effect::PlanOp::Delete => {
-            &["aws-portal:ModifyBilling", "budgets:ModifyBudget"]
-        }
-    }
-}

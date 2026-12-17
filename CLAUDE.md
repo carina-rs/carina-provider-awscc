@@ -31,32 +31,31 @@ cargo fmt --check
 
 ### AWS Authentication
 
-WASM providers use base credentials resolved by the Carina host's standard AWS
-credential chain. Named profiles and SSO work through the host; select a profile
-with `AWS_PROFILE`. `HostCredentialsSource` requests current credentials and expiry
-on each lookup. `carina_aws_types::load_sdk_config(region, timeout, retry,
-diagnostics, Option<AwsCredentialsSource>)` returns an `AwsSdkConfig` carrying the
-provider session's `ProviderDiagnostics`. Native factories obtain diagnostics from
-their `ProviderSession`; WASM exports obtain the guest runtime's handle. Never use
-a global diagnostics handle.
+Providers read base keys only from `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`
+and optional `AWS_SESSION_TOKEN`. The host passes them through declared Optional
+secret attributes: `access_key_id`, `secret_access_key` and `session_token`.
+Providers do not use profiles, SSO or a default credential chain. `AWS_PROFILE`
+can still select credentials for the S3 state backend. Export keys with
+`eval "$(aws configure export-credentials --profile <profile> --format env)"`
+or run `aws-vault exec <profile> -- carina plan`. Local `file://` sources need
+credential consent at `carina init` through the prompt, `--accept-credentials`
+or `CARINA_ACCEPT_CREDENTIALS`, independently of egress consent.
 
-On WASM, `AwsSdkParts` pairs the registering credentials provider with its HTTP
-transport. Registration must succeed before each credential generation can reach
-the signer, including explicit overrides and `GuardedAssumeRoleProvider` results.
-`AwsCredentialsSource` accepts complete `Credentials`, `HostCredentialsSource`,
-`GuardedAssumeRoleProvider`, or a refreshing async callback. Complete credentials
-retain expiry, account ID, provider name and feature metadata. Never install a
-raw signing credentials provider in production code. `AwsSdkConfig::with_source`,
-`in_region` and `with_policy` preserve the registration policy and diagnostics;
-guarded service clients and AssumeRole require this shared configuration.
+`AwsCredentialsSource::from_declared_keys` validates the key pair before SDK work.
+`carina_aws_types::load_sdk_config(region, timeout, retry, diagnostics,
+AwsCredentialsSource)` requires a source on every target and returns `AwsSdkConfig`.
+Native factories obtain diagnostics from their `ProviderSession`; WASM exports
+use the guest runtime's handle. Never use a global diagnostics handle.
 
-Carina never starts an interactive login. When an SSO session has expired, run
-`aws sso login --profile <profile>` and retry. Service regions remain explicit
-provider configuration, defaulting to `ap-northeast-1`.
+`AwsSdkConfig` registers every credential generation before returning signing
+credentials, including provider-level `assume_role` output through `with_source`.
+Complete credentials retain expiry, account ID, provider name and properties.
+Never install a raw signing credentials provider. `in_region` and `with_policy`
+preserve registration and diagnostics. On WASM, `AwsSdkParts` installs the WASI
+HTTP transport. Service regions default to `ap-northeast-1`.
 
-Native production uses the AWS SDK's default credential chain. Offline tests
-inject synthetic credentials and emulator transports with
-`BoundedSdkConfig::for_test`, backed by the native-only `AwsSdkConfig::for_test`.
+Offline tests inject synthetic credentials and emulator transports with
+`BoundedSdkConfig::for_test`, backed by native-only `AwsSdkConfig::for_test`.
 The `test-utils` features belong only in dev-dependencies.
 
 ### Provider diagnostics

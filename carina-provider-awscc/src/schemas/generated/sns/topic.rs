@@ -161,39 +161,3 @@ pub fn enum_valid_values() -> (
         ],
     )
 }
-
-/// Returns the IAM permissions declared by the CloudFormation handler for this operation.
-pub fn required_permissions(op: carina_core::effect::PlanOp) -> &'static [&'static str] {
-    match op {
-        carina_core::effect::PlanOp::Create => &[
-            "sns:CreateTopic",
-            "sns:TagResource",
-            "sns:Subscribe",
-            "sns:GetTopicAttributes",
-            "sns:PutDataProtectionPolicy",
-            "iam:GetRole",
-            "iam:PassRole",
-        ],
-        carina_core::effect::PlanOp::Read => &[
-            "sns:GetTopicAttributes",
-            "sns:ListTagsForResource",
-            "sns:ListSubscriptionsByTopic",
-            "sns:GetDataProtectionPolicy",
-        ],
-        carina_core::effect::PlanOp::Update => &[
-            "sns:SetTopicAttributes",
-            "sns:TagResource",
-            "sns:UntagResource",
-            "sns:Subscribe",
-            "sns:Unsubscribe",
-            "sns:GetTopicAttributes",
-            "sns:ListTagsForResource",
-            "sns:ListSubscriptionsByTopic",
-            "sns:GetDataProtectionPolicy",
-            "sns:PutDataProtectionPolicy",
-            "iam:GetRole",
-            "iam:PassRole",
-        ],
-        carina_core::effect::PlanOp::Delete => &["sns:GetTopicAttributes", "sns:DeleteTopic"],
-    }
-}

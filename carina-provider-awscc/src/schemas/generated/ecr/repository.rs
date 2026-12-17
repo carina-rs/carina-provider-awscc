@@ -165,39 +165,3 @@ pub fn enum_valid_values() -> (
         ("image_tag_mutability_exclusion_filter_type", VALID_IMAGE_TAG_MUTABILITY_EXCLUSION_FILTER_IMAGE_TAG_MUTABILITY_EXCLUSION_FILTER_TYPE),
     ])
 }
-
-/// Returns the IAM permissions declared by the CloudFormation handler for this operation.
-pub fn required_permissions(op: carina_core::effect::PlanOp) -> &'static [&'static str] {
-    match op {
-        carina_core::effect::PlanOp::Create => &[
-            "ecr:CreateRepository",
-            "ecr:PutLifecyclePolicy",
-            "ecr:SetRepositoryPolicy",
-            "ecr:TagResource",
-            "kms:DescribeKey",
-            "kms:CreateGrant",
-            "kms:RetireGrant",
-        ],
-        carina_core::effect::PlanOp::Read => &[
-            "ecr:DescribeRepositories",
-            "ecr:GetLifecyclePolicy",
-            "ecr:GetRepositoryPolicy",
-            "ecr:ListTagsForResource",
-        ],
-        carina_core::effect::PlanOp::Update => &[
-            "ecr:DescribeRepositories",
-            "ecr:PutLifecyclePolicy",
-            "ecr:SetRepositoryPolicy",
-            "ecr:TagResource",
-            "ecr:UntagResource",
-            "ecr:DeleteLifecyclePolicy",
-            "ecr:DeleteRepositoryPolicy",
-            "ecr:PutImageScanningConfiguration",
-            "ecr:PutImageTagMutability",
-            "kms:DescribeKey",
-            "kms:CreateGrant",
-            "kms:RetireGrant",
-        ],
-        carina_core::effect::PlanOp::Delete => &["ecr:DeleteRepository", "kms:RetireGrant"],
-    }
-}

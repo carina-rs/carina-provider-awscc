@@ -138,22 +138,3 @@ pub fn enum_valid_values() -> (
         ],
     )
 }
-
-/// Returns the IAM permissions declared by the CloudFormation handler for this operation.
-pub fn required_permissions(op: carina_core::effect::PlanOp) -> &'static [&'static str] {
-    match op {
-        carina_core::effect::PlanOp::Create => &[
-            "ssm:PutParameter",
-            "ssm:AddTagsToResource",
-            "ssm:GetParameters",
-        ],
-        carina_core::effect::PlanOp::Read => &["ssm:GetParameters", "ssm:ListTagsForResource"],
-        carina_core::effect::PlanOp::Update => &[
-            "ssm:PutParameter",
-            "ssm:AddTagsToResource",
-            "ssm:RemoveTagsFromResource",
-            "ssm:GetParameters",
-        ],
-        carina_core::effect::PlanOp::Delete => &["ssm:DeleteParameter"],
-    }
-}
