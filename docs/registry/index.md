@@ -1,6 +1,6 @@
 # AWS Cloud Control (AWSCC) Provider
 
-The AWSCC provider manages supported AWS resources through the AWS Cloud Control API with credentials resolved by the Carina host. Configure it with a `provider awscc` block, then declare resources with names such as `awscc.s3.Bucket`. Use a `let` binding when another resource needs to reference its attributes.
+The AWSCC provider manages supported AWS resources through the AWS Cloud Control API with keys from environment variables. Configure it with a `provider awscc` block, then declare resources with names such as `awscc.s3.Bucket`. Use a `let` binding when another resource needs to reference its attributes.
 
 ```crn
 provider awscc {
@@ -14,32 +14,36 @@ let bucket = awscc.s3.Bucket {
 
 ## Authentication
 
-The host uses the standard AWS credential chain, including environment variables,
-named profiles in `~/.aws`, IAM Identity Center (SSO), ECS and EC2 instance roles.
-Set `AWS_PROFILE` to select a profile. The host supplies base credentials and their
-expiry through the typed `aws-credentials` import and refreshes them when needed.
-The WASM provider does not resolve credentials from environment variables,
-profile files, or instance metadata itself.
+The provider reads base keys only from `AWS_ACCESS_KEY_ID`,
+`AWS_SECRET_ACCESS_KEY` and optional `AWS_SESSION_TOKEN`. Both keys must be set.
+`AWS_PROFILE` is not used by providers, although the S3 state backend can use it.
+Export credentials from a profile before running Carina:
 
-Carina does not start an interactive login. If an SSO session has expired, run
-`aws sso login --profile <profile>` and retry. For example:
-
-```console
-aws sso login --profile development
-AWS_PROFILE=development carina plan .
+```bash
+eval "$(aws configure export-credentials --profile <profile> --format env)"
+carina plan .
 ```
 
-The provider's service region comes from its `region` attribute, defaulting to
-`awscc.Region.ap_northeast_1`; a profile's region does not change it.
+Or run Carina with aws-vault:
+
+```bash
+aws-vault exec <profile> -- carina plan .
+```
+
+The service region comes from `region`, defaulting to
+`awscc.Region.ap_northeast_1`. A profile's region does not change it.
 
 ## Configuration
 
 | Attribute | Type | Description |
 | --- | --- | --- |
+| `access_key_id` | Optional secret string | Defaults to `AWS_ACCESS_KEY_ID`. Required together with `secret_access_key` at initialization. |
+| `secret_access_key` | Optional secret string | Defaults to `AWS_SECRET_ACCESS_KEY`. Required together with `access_key_id` at initialization. |
+| `session_token` | Optional secret string | Defaults to `AWS_SESSION_TOKEN`. Omit it for long-lived keys. |
 | `region` | `awscc.Region` enum | Region used by the AWS service clients. It defaults to `awscc.Region.ap_northeast_1`. Region identifiers use underscores in the DSL, for example `awscc.Region.us_east_1`. |
 | `allowed_account_ids` | Unordered list of strings | When non-empty, initialization fails unless the effective AWS caller account is in the list. A determinable account in `assume_role.role_arn` must also be listed. |
 | `forbidden_account_ids` | Unordered list of strings | When non-empty, initialization fails if the effective AWS caller account is in the list, even if it is also allowed by `allowed_account_ids`. |
-| `assume_role` | `AssumeRole` struct | Uses STS to assume a role with the host-supplied base credentials; all provider operations then use the assumed-role credentials. |
+| `assume_role` | `AssumeRole` struct | Uses STS to assume a role with the base credentials; all provider operations then use the assumed-role credentials. |
 
 `assume_role` accepts these fields:
 

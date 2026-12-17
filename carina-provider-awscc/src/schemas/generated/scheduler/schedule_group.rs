@@ -90,30 +90,3 @@ pub fn enum_valid_values() -> (
 ) {
     ("scheduler.ScheduleGroup", &[("state", VALID_STATE)])
 }
-
-/// Returns the IAM permissions declared by the CloudFormation handler for this operation.
-pub fn required_permissions(op: carina_core::effect::PlanOp) -> &'static [&'static str] {
-    match op {
-        carina_core::effect::PlanOp::Create => &[
-            "scheduler:TagResource",
-            "scheduler:CreateScheduleGroup",
-            "scheduler:GetScheduleGroup",
-            "scheduler:ListTagsForResource",
-        ],
-        carina_core::effect::PlanOp::Read => &[
-            "scheduler:GetScheduleGroup",
-            "scheduler:ListTagsForResource",
-        ],
-        carina_core::effect::PlanOp::Update => &[
-            "scheduler:TagResource",
-            "scheduler:UntagResource",
-            "scheduler:ListTagsForResource",
-            "scheduler:GetScheduleGroup",
-        ],
-        carina_core::effect::PlanOp::Delete => &[
-            "scheduler:DeleteScheduleGroup",
-            "scheduler:GetScheduleGroup",
-            "scheduler:DeleteSchedule",
-        ],
-    }
-}

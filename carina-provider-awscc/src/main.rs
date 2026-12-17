@@ -722,6 +722,18 @@ impl CcIssuedCreate for GuestResentIssuedCreate {
 }
 
 #[cfg(any(target_arch = "wasm32", test))]
+fn credentials_source_from_attrs(
+    attrs: &BTreeMap<String, proto::Value>,
+) -> Result<carina_aws_types::AwsCredentialsSource, carina_aws_types::MissingAwsKeys> {
+    carina_aws_types::AwsCredentialsSource::from_declared_keys("awscc", |name| {
+        match attrs.get(name) {
+            Some(proto::Value::String(value)) => Some(value.as_str()),
+            _ => None,
+        }
+    })
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
 struct AwsccProcessProvider {
     runtime: tokio::runtime::Runtime,
     provider: Option<AwsccProvider>,
@@ -903,6 +915,8 @@ impl CarinaProvider for AwsccProcessProvider {
         &mut self,
         attrs: &BTreeMap<String, proto::Value>,
     ) -> Result<proto::ReferenceScope, proto::ProviderError> {
+        let source = credentials_source_from_attrs(attrs)
+            .map_err(|error| CoreProviderError::invalid_input(error.to_string()))?;
         let core_attrs: ConfigurationAttributes<_> =
             protocol_convert::protocol_to_core_value_map(attrs)
                 .map_err(provider_config_decode_error)?
@@ -915,9 +929,12 @@ impl CarinaProvider for AwsccProcessProvider {
         #[cfg(not(target_arch = "wasm32"))]
         let diagnostics =
             carina_plugin_sdk::ProviderDiagnostics::for_validation(&self.diagnostic_inputs);
-        let provider =
-            self.runtime
-                .block_on(AwsccProvider::new_with_config(&region, &cfg, diagnostics));
+        let provider = self.runtime.block_on(AwsccProvider::new_with_config(
+            &region,
+            &cfg,
+            diagnostics,
+            source,
+        ));
         // Surface the account-guard rejection eagerly: if the caller's
         // AWS account violates allowed_account_ids / forbidden_account_ids,
         // initialize() must fail so the host aborts before any plan,
@@ -1207,25 +1224,6 @@ impl CarinaProvider for AwsccProcessProvider {
         )
     }
 
-    fn required_permissions(
-        &self,
-        id: &proto::ResourceId,
-        op: carina_plugin_sdk::PlanOp,
-    ) -> Result<Vec<String>, proto::ProviderError> {
-        let op = match op {
-            carina_plugin_sdk::PlanOp::Create => carina_core::effect::PlanOp::Create,
-            carina_plugin_sdk::PlanOp::Read => carina_core::effect::PlanOp::Read,
-            carina_plugin_sdk::PlanOp::Update => carina_core::effect::PlanOp::Update,
-            carina_plugin_sdk::PlanOp::Delete => carina_core::effect::PlanOp::Delete,
-        };
-        Ok(
-            schemas::generated::required_permissions(&id.resource_type, op)
-                .iter()
-                .map(|permission| (*permission).to_string())
-                .collect(),
-        )
-    }
-
     fn normalize_state(
         &self,
         states: HashMap<String, proto::PersistedState>,
@@ -1394,8 +1392,13 @@ fn main() {
 #[cfg(target_arch = "wasm32")]
 carina_plugin_sdk::export_provider!(
     AwsccProcessProvider,
-    aws,
+    http,
     egress: ["**.amazonaws.com", "**.amazonaws.com.cn"],
+    credentials: {
+        access_key_id: ["AWS_ACCESS_KEY_ID"],
+        secret_access_key: ["AWS_SECRET_ACCESS_KEY"],
+        session_token: ["AWS_SESSION_TOKEN"]
+    }
 );
 
 #[cfg(target_arch = "wasm32")]
@@ -1414,6 +1417,110 @@ mod tests {
     use carina_plugin_sdk::{
         ProviderSchemaCache, dispatch_custom_type_validation, provider_schema_to_json,
     };
+
+    #[tokio::test]
+    async fn declared_key_attrs_become_signing_credentials() {
+        use aws_credential_types::provider::ProvideCredentials;
+        use carina_plugin_sdk::ProviderDiagnostics;
+
+        let inputs = carina_core::provider::ProviderValidationInputs::for_schema("awscc");
+        for token in [None, Some("attrs-token-fixture")] {
+            let mut attrs = BTreeMap::from([
+                (
+                    "access_key_id".into(),
+                    proto::Value::String("attrs-access-fixture".into()),
+                ),
+                (
+                    "secret_access_key".into(),
+                    proto::Value::String("attrs-secret-fixture".into()),
+                ),
+            ]);
+            if let Some(token) = token {
+                attrs.insert("session_token".into(), proto::Value::String(token.into()));
+            }
+            let config = carina_aws_types::AwsSdkConfig::from_source(
+                aws_types::SdkConfig::builder().build(),
+                credentials_source_from_attrs(&attrs).unwrap(),
+                ProviderDiagnostics::for_validation(&inputs),
+            );
+            let credentials = config
+                .sdk_config()
+                .credentials_provider()
+                .unwrap()
+                .provide_credentials()
+                .await
+                .unwrap();
+            assert_eq!(credentials.access_key_id(), "attrs-access-fixture");
+            assert_eq!(credentials.secret_access_key(), "attrs-secret-fixture");
+            assert_eq!(credentials.session_token(), token);
+        }
+    }
+
+    #[test]
+    fn initialize_without_declared_keys_returns_missing_key_message() {
+        let mut process = AwsccProcessProvider::new();
+        let error = process
+            .initialize(&BTreeMap::new())
+            .expect_err("missing keys must reject initialization");
+        assert_eq!(
+            error.to_wire().message,
+            "provider awscc: no AWS credentials: AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY are not set.\n\
+Providers read keys only from AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and AWS_SESSION_TOKEN; a profile named in AWS_PROFILE is not used by providers, even though the S3 state backend can use it.\n\
+Export the keys first, for example:\n  eval \"$(aws configure export-credentials --profile <profile> --format env)\"\n\
+or run carina under `aws-vault exec <profile> --`."
+        );
+        assert!(process.provider.is_none());
+    }
+
+    #[test]
+    fn initialize_with_partial_declared_keys_rejects_without_exposing_values() {
+        for (access, secret, token, reason) in [
+            (
+                Some("private-access-fixture"),
+                None,
+                None,
+                "AWS_SECRET_ACCESS_KEY is not set (AWS_ACCESS_KEY_ID is set).",
+            ),
+            (
+                None,
+                Some("private-secret-fixture"),
+                None,
+                "AWS_ACCESS_KEY_ID is not set (AWS_SECRET_ACCESS_KEY is set).",
+            ),
+            (
+                None,
+                None,
+                Some("private-token-fixture"),
+                "AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY are not set.",
+            ),
+        ] {
+            let attrs = [
+                ("access_key_id", access),
+                ("secret_access_key", secret),
+                ("session_token", token),
+            ]
+            .into_iter()
+            .filter_map(|(name, value)| {
+                value.map(|value| (name.into(), proto::Value::String(value.into())))
+            })
+            .collect();
+            let mut process = AwsccProcessProvider::new();
+            let error = process
+                .initialize(&attrs)
+                .expect_err("partial keys must reject initialization");
+            let message = error.to_wire().message;
+            assert_eq!(
+                message.lines().next().unwrap(),
+                format!("provider awscc: no AWS credentials: {reason}")
+            );
+            let debug = format!("{error:?}");
+            for value in [access, secret, token].into_iter().flatten() {
+                assert!(!message.contains(value));
+                assert!(!debug.contains(value));
+            }
+            assert!(process.provider.is_none());
+        }
+    }
 
     #[test]
     fn delete_step_rejects_read_back_phase() {

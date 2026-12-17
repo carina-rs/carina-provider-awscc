@@ -288,23 +288,3 @@ pub fn enum_valid_values() -> (
         ],
     )
 }
-
-/// Returns the IAM permissions declared by the CloudFormation handler for this operation.
-pub fn required_permissions(op: carina_core::effect::PlanOp) -> &'static [&'static str] {
-    match op {
-        carina_core::effect::PlanOp::Create => &[
-            "scheduler:CreateSchedule",
-            "scheduler:GetSchedule",
-            "iam:PassRole",
-        ],
-        carina_core::effect::PlanOp::Read => &["scheduler:GetSchedule"],
-        carina_core::effect::PlanOp::Update => &[
-            "scheduler:UpdateSchedule",
-            "scheduler:GetSchedule",
-            "iam:PassRole",
-        ],
-        carina_core::effect::PlanOp::Delete => {
-            &["scheduler:DeleteSchedule", "scheduler:GetSchedule"]
-        }
-    }
-}

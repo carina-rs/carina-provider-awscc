@@ -121,30 +121,3 @@ pub fn enum_valid_values() -> (
         ],
     )
 }
-
-/// Returns the IAM permissions declared by the CloudFormation handler for this operation.
-pub fn required_permissions(op: carina_core::effect::PlanOp) -> &'static [&'static str] {
-    match op {
-        carina_core::effect::PlanOp::Create => &[
-            "cloudfront:CreateFunction",
-            "cloudfront:PublishFunction",
-            "cloudfront:DescribeFunction",
-            "cloudfront:TagResource",
-        ],
-        carina_core::effect::PlanOp::Read => &[
-            "cloudfront:DescribeFunction",
-            "cloudfront:GetFunction",
-            "cloudfront:ListTagsForResource",
-        ],
-        carina_core::effect::PlanOp::Update => &[
-            "cloudfront:UpdateFunction",
-            "cloudfront:PublishFunction",
-            "cloudfront:DescribeFunction",
-            "cloudfront:TagResource",
-            "cloudfront:UntagResource",
-        ],
-        carina_core::effect::PlanOp::Delete => {
-            &["cloudfront:DeleteFunction", "cloudfront:DescribeFunction"]
-        }
-    }
-}

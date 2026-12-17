@@ -151,19 +151,3 @@ pub fn enum_valid_values() -> (
         ],
     )
 }
-
-/// Returns the IAM permissions declared by the CloudFormation handler for this operation.
-pub fn required_permissions(op: carina_core::effect::PlanOp) -> &'static [&'static str] {
-    match op {
-        carina_core::effect::PlanOp::Create => &["iam:GetRole", "iam:PassRole", "sns:Subscribe"],
-        carina_core::effect::PlanOp::Read => &["sns:GetSubscriptionAttributes"],
-        carina_core::effect::PlanOp::Update => &[
-            "iam:GetRole",
-            "iam:PassRole",
-            "sns:SetSubscriptionAttributes",
-        ],
-        carina_core::effect::PlanOp::Delete => {
-            &["sns:Unsubscribe", "sns:GetSubscriptionAttributes"]
-        }
-    }
-}

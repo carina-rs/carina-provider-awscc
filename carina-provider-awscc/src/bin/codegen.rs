@@ -656,119 +656,12 @@ struct CfnSchema {
     tagging: Option<CfnTagging>,
 }
 
-#[derive(Debug)]
-struct HandlerlessPermissions {
-    create: &'static [&'static str],
-    read: &'static [&'static str],
-    update: &'static [&'static str],
-    delete: &'static [&'static str],
-    list: &'static [&'static str],
-}
-
-impl HandlerlessPermissions {
-    const fn complete(
-        create: &'static [&'static str],
-        read: &'static [&'static str],
-        update: &'static [&'static str],
-        delete: &'static [&'static str],
-        list: &'static [&'static str],
-    ) -> Self {
-        assert!(
-            !create.is_empty(),
-            "handlerless create permissions are empty"
-        );
-        assert!(!read.is_empty(), "handlerless read permissions are empty");
-        assert!(
-            !update.is_empty(),
-            "handlerless update permissions are empty"
-        );
-        assert!(
-            !delete.is_empty(),
-            "handlerless delete permissions are empty"
-        );
-        assert!(!list.is_empty(), "handlerless list permissions are empty");
-        Self {
-            create,
-            read,
-            update,
-            delete,
-            list,
-        }
-    }
-
-    fn for_operation(&self, operation: &str) -> &'static [&'static str] {
-        match operation {
-            "create" => self.create,
-            "read" => self.read,
-            "update" => self.update,
-            "delete" => self.delete,
-            "list" => self.list,
-            _ => panic!("unknown Cloud Control handler operation: {operation}"),
-        }
-    }
-}
-
-#[derive(Debug)]
-struct HandlerlessCloudControlType {
-    type_name: &'static str,
-    permissions: HandlerlessPermissions,
-}
-
-impl HandlerlessCloudControlType {
-    const fn new(type_name: &'static str, permissions: HandlerlessPermissions) -> Self {
-        assert!(
-            !type_name.is_empty(),
-            "handlerless Cloud Control type is empty"
-        );
-        Self {
-            type_name,
-            permissions,
-        }
-    }
-}
-
 // Measured on 2026-10-30: CloudFormation DescribeType reported
 // AWS::Budgets::Budget as FULLY_MUTABLE, and Cloud Control ListResources
 // succeeded in us-east-1, even though the live registry schema has no handlers block.
 // Keep this fail-closed: every further handlerless exception needs its own
 // measured ProvisioningType and Cloud Control operation evidence.
-//
-// IAM operation mappings and their aws-portal dependencies:
-// https://docs.aws.amazon.com/service-authorization/latest/reference/list_budgets.html
-// ResourceTags is supported on create and update, requiring the documented
-// list/tag/untag operations in the corresponding lifecycle handlers:
-// https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-budgets-budget.html
-const HANDLERLESS_CLOUD_CONTROL_TYPES: &[HandlerlessCloudControlType] =
-    &[HandlerlessCloudControlType::new(
-        "AWS::Budgets::Budget",
-        HandlerlessPermissions::complete(
-            &[
-                "aws-portal:ModifyBilling",
-                "budgets:ModifyBudget",
-                "budgets:TagResource",
-            ],
-            &[
-                "aws-portal:ViewBilling",
-                "budgets:ListTagsForResource",
-                "budgets:ViewBudget",
-            ],
-            &[
-                "aws-portal:ModifyBilling",
-                "aws-portal:ViewBilling",
-                "budgets:ListTagsForResource",
-                "budgets:ModifyBudget",
-                "budgets:TagResource",
-                "budgets:UntagResource",
-            ],
-            &["aws-portal:ModifyBilling", "budgets:ModifyBudget"],
-            &["aws-portal:ViewBilling", "budgets:ViewBudget"],
-        ),
-    )];
-
-enum CloudControlPermissionSource<'a> {
-    SchemaHandlers(&'a BTreeMap<String, schema_layer::Handler>),
-    Handlerless(&'static HandlerlessCloudControlType),
-}
+const HANDLERLESS_CLOUD_CONTROL_TYPES: &[&str] = &["AWS::Budgets::Budget"];
 
 impl CfnSchema {
     fn root_projection(&self) -> std::result::Result<&Projection, schema_layer::SchemaError> {
@@ -813,62 +706,19 @@ impl CfnSchema {
             .is_some_and(|handlers| !handlers.is_empty())
     }
 
-    fn cloud_control_permission_source(&self) -> Option<CloudControlPermissionSource<'_>> {
-        if let Some(entry) = HANDLERLESS_CLOUD_CONTROL_TYPES
-            .iter()
-            .find(|entry| entry.type_name == self.type_name)
-        {
+    /// Returns true when the registry evidence says Cloud Control can operate
+    /// this resource, including measured exceptions whose schemas omit handlers.
+    fn is_cloud_control_provisionable(&self) -> bool {
+        if HANDLERLESS_CLOUD_CONTROL_TYPES.contains(&self.type_name.as_str()) {
             assert!(
                 !self.has_cloud_control_handlers(),
                 "{} now declares Cloud Control handlers; remove its handlerless allowlist entry",
                 self.type_name
             );
-            Some(CloudControlPermissionSource::Handlerless(entry))
-        } else if self.has_cloud_control_handlers() {
-            Some(CloudControlPermissionSource::SchemaHandlers(
-                self.metadata()
-                    .handlers
-                    .as_ref()
-                    .expect("declared handlers"),
-            ))
+            true
         } else {
-            None
+            self.has_cloud_control_handlers()
         }
-    }
-
-    /// Returns true when the registry evidence says Cloud Control can operate
-    /// this resource, including measured exceptions whose schemas omit handlers.
-    fn is_cloud_control_provisionable(&self) -> bool {
-        self.cloud_control_permission_source().is_some()
-    }
-}
-
-fn handler_permissions(schema: &CfnSchema, operation: &str) -> Vec<String> {
-    match schema.cloud_control_permission_source() {
-        Some(CloudControlPermissionSource::Handlerless(entry)) => entry
-            .permissions
-            .for_operation(operation)
-            .iter()
-            .map(|permission| (*permission).to_string())
-            .collect(),
-        Some(CloudControlPermissionSource::SchemaHandlers(handlers)) => handlers
-            .get(operation)
-            .and_then(|handler| handler.permissions.clone())
-            .unwrap_or_default(),
-        None => Vec::new(),
-    }
-}
-
-fn emit_permissions_slice(permissions: &[String]) -> String {
-    if permissions.is_empty() {
-        "&[]".to_string()
-    } else {
-        let entries = permissions
-            .iter()
-            .map(|permission| format!("        {},", rust_lit(permission)))
-            .collect::<Vec<_>>()
-            .join("\n");
-        format!("&[\n{entries}\n    ]")
     }
 }
 
@@ -4682,26 +4532,6 @@ pub fn {}() -> AwsccSchemaConfig {{
     // emitted. DSL → API canonical conversion is now done through
     // `DslMap::api_for` against the exhaustive `dsl_aliases` table on
     // each enum, sourced from a single place (see awscc#220).
-
-    let create_permissions = handler_permissions(schema, "create");
-    let read_permissions = handler_permissions(schema, "read");
-    let update_permissions = handler_permissions(schema, "update");
-    let delete_permissions = handler_permissions(schema, "delete");
-    body.push_str(&format!(
-        "\n/// Returns the IAM permissions declared by the CloudFormation handler for this operation.\n\
-         pub fn required_permissions(op: carina_core::effect::PlanOp) -> &'static [&'static str] {{\n\
-         \x20   match op {{\n\
-         \x20       carina_core::effect::PlanOp::Create => {},\n\
-         \x20       carina_core::effect::PlanOp::Read => {},\n\
-         \x20       carina_core::effect::PlanOp::Update => {},\n\
-         \x20       carina_core::effect::PlanOp::Delete => {},\n\
-         \x20   }}\n\
-         }}\n",
-        emit_permissions_slice(&create_permissions),
-        emit_permissions_slice(&read_permissions),
-        emit_permissions_slice(&update_permissions),
-        emit_permissions_slice(&delete_permissions)
-    ));
 
     // Select imports from the emitted body rather than the provisional types
     // seen during enum discovery, which may be replaced by shared constructors.
@@ -31821,47 +31651,6 @@ mod tests {
                 .is_none_or(BTreeMap::is_empty)
         );
         assert!(schema.is_cloud_control_provisionable());
-    }
-
-    #[test]
-    fn test_budgets_budget_handlerless_permissions_are_complete() {
-        let schema = cfn_schema_for_codegen_tests("AWS::Budgets::Budget");
-
-        assert_eq!(
-            handler_permissions(&schema, "create"),
-            [
-                "aws-portal:ModifyBilling",
-                "budgets:ModifyBudget",
-                "budgets:TagResource",
-            ]
-        );
-        assert_eq!(
-            handler_permissions(&schema, "read"),
-            [
-                "aws-portal:ViewBilling",
-                "budgets:ListTagsForResource",
-                "budgets:ViewBudget",
-            ]
-        );
-        assert_eq!(
-            handler_permissions(&schema, "update"),
-            [
-                "aws-portal:ModifyBilling",
-                "aws-portal:ViewBilling",
-                "budgets:ListTagsForResource",
-                "budgets:ModifyBudget",
-                "budgets:TagResource",
-                "budgets:UntagResource",
-            ]
-        );
-        assert_eq!(
-            handler_permissions(&schema, "delete"),
-            ["aws-portal:ModifyBilling", "budgets:ModifyBudget"]
-        );
-        assert_eq!(
-            handler_permissions(&schema, "list"),
-            ["aws-portal:ViewBilling", "budgets:ViewBudget"]
-        );
     }
 
     // === Issue #199: snake_case DSL spelling for every StringEnum value ===

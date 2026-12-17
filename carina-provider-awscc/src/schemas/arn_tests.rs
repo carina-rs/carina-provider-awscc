@@ -138,7 +138,9 @@ fn crate_source_failures(root: &Path) -> Vec<String> {
 // helpers are AWSCC-owned (#572). Entries are exact paths, never inferred.
 const SHARED_UTILITIES: &[&str] = &[
     "AwsCredentialsSource",
-    "HostCredentialsSource",
+    "AwsCredentialsSource::from_declared_keys",
+    "MissingAwsKeys",
+    "with_aws_credential_attributes",
     "AwsSdkConfig",
     "AwsSdkConfig::for_test",
     "AwsSdkConfig::from_source",

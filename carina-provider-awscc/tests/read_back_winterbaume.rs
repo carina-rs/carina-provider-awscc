@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use carina_core::binding_index::{BindingValueSource, ResolvedBindings};
 use carina_core::data_source_value::ExecutableDataSourceValues;
-use carina_core::effect::{Effect, PlanOp};
+use carina_core::effect::Effect;
 use carina_core::executor::ProviderCheckInputs;
 use carina_core::executor::{
     self, Applied, ExecutionCheckpointSink, ExecutionEvent, ExecutionObserver, ExecutionOutcome,
@@ -181,9 +181,6 @@ impl Provider for FixtureProvider {
         attempt: carina_core::provider::DeleteAttempt,
     ) -> BoxFuture<'_, ProviderResult<()>> {
         self.aws.delete(attempt)
-    }
-    fn required_permissions(&self, _id: &ResourceId, _op: PlanOp) -> ProviderResult<Vec<String>> {
-        Ok(vec![])
     }
 }
 

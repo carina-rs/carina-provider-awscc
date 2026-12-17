@@ -6,13 +6,16 @@ use carina_core::provider::{
     ProviderFactory, collect_schemas, provider_custom_types_from_factories,
 };
 use carina_core::resource::{ConcreteValue, Value};
-use carina_core::schema::{ConfigSecrecy, SchemaKind};
+use carina_core::schema::{ConfigSecrecy, SchemaKind, SecretRequirement};
 use carina_plugin_host::{WasmLoadNoticeSink, WasmProviderFactory};
 use carina_plugin_sdk::provider_schema_to_json;
 use carina_provider_awscc::AwsccProviderFactory;
-use carina_provider_resolver::{ProviderLoadIdentity, ProviderTrustClass, VerifiedLoad};
+use carina_provider_resolver::{ProviderLoadIdentity, VerifiedLoad};
 
 fn release_wasm_path() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("AWSCC_PROVIDER_WASM") {
+        return Some(path.into());
+    }
     let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
     for name in ["carina-provider-awscc.wasm", "carina_provider_awscc.wasm"] {
         let path = workspace_root
@@ -38,7 +41,7 @@ async fn flow_log_integer_validator_dispatches_through_the_wasm_guest() {
     };
 
     let bytes = std::fs::read(&wasm_path).expect("read AWSCC WASM component");
-    let identity = ProviderLoadIdentity::for_test("awscc", ProviderTrustClass::Untrusted);
+    let identity = ProviderLoadIdentity::for_test("awscc");
     let load = VerifiedLoad::for_test(&bytes, identity);
     let cache = tempfile::tempdir().expect("create isolated compiled-WASM cache");
     let mut notices = WasmLoadNoticeSink::new(|notice| eprintln!("{notice}"));
@@ -54,13 +57,25 @@ async fn flow_log_integer_validator_dispatches_through_the_wasm_guest() {
     for (name, attribute) in wasm.config().parts() {
         assert_eq!(
             attribute.secrecy(),
-            ConfigSecrecy::Public,
-            "AWSCC provider config attribute {name} must remain public across WASM"
+            match name.as_str() {
+                "access_key_id" | "secret_access_key" | "session_token" =>
+                    ConfigSecrecy::Secret(SecretRequirement::Optional),
+                _ => ConfigSecrecy::Public,
+            },
+            "unexpected secrecy for AWSCC provider config attribute {name} across WASM"
         );
     }
-    assert!(
-        factory.credential_defaults().is_empty(),
-        "AWSCC must not declare credential defaults across WASM"
+    assert_eq!(
+        factory.credential_defaults(),
+        [
+            ("access_key_id".into(), vec!["AWS_ACCESS_KEY_ID".into()]),
+            (
+                "secret_access_key".into(),
+                vec!["AWS_SECRET_ACCESS_KEY".into()]
+            ),
+            ("session_token".into(), vec!["AWS_SESSION_TOKEN".into()]),
+        ]
+        .into()
     );
     assert!(native.assignability_edges().is_empty());
     assert_eq!(native.assignability_edges(), wasm.assignability_edges());

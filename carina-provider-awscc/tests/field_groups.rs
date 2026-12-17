@@ -46,7 +46,7 @@ fn step6_root_and_nested_groups_survive_protocol_json() {
 async fn step6_cached_field_groups_survive_loaded_wasm() {
     use carina_core::provider::ProviderFactory;
     use carina_plugin_host::{WasmLoadNoticeSink, WasmProviderFactory};
-    use carina_provider_resolver::{ProviderLoadIdentity, ProviderTrustClass, VerifiedLoad};
+    use carina_provider_resolver::{ProviderLoadIdentity, VerifiedLoad};
 
     // Cargo layouts vary, so custom artifact paths must be explicit.
     let wasm = std::env::var_os("AWSCC_PROVIDER_WASM")
@@ -61,10 +61,7 @@ async fn step6_cached_field_groups_survive_loaded_wasm() {
             wasm.display()
         )
     });
-    let load = VerifiedLoad::for_test(
-        &bytes,
-        ProviderLoadIdentity::for_test("awscc", ProviderTrustClass::Untrusted),
-    );
+    let load = VerifiedLoad::for_test(&bytes, ProviderLoadIdentity::for_test("awscc"));
     let cache = tempfile::tempdir().unwrap();
     let mut notices = WasmLoadNoticeSink::new(|notice| eprintln!("{notice}"));
     let factory = WasmProviderFactory::from_bytes_with_cache_dir(load, cache.path(), &mut notices)

@@ -44,7 +44,6 @@ use indexmap::IndexMap;
 
 use carina_core::parser::ConfigurationAttributes;
 
-use carina_core::effect::PlanOp;
 use carina_core::provider::{
     AppliedIdentifier, BoxFuture, CanonicalProviderConfigAttributes, CreateAttempt, CreateFailure,
     CreateOutcome, CreateRequest, DeleteAttempt, InitializeOutcome, InitializeOutcomeMint,
@@ -113,10 +112,6 @@ impl Provider for ComparisonOnlyProvider {
 
     fn delete(&self, _attempt: DeleteAttempt) -> BoxFuture<'_, ProviderResult<()>> {
         panic!("comparison-only provider must not dispatch delete")
-    }
-
-    fn required_permissions(&self, _id: &ResourceId, _op: PlanOp) -> ProviderResult<Vec<String>> {
-        panic!("comparison-only provider must not dispatch permission lookup")
     }
 }
 
@@ -217,6 +212,26 @@ impl ProviderFactory for AwsccProviderFactory {
         // binding name as a cache key in `WasmProviderFactory`; for
         // in-process factories the constructed-fresh shape is enough.
         let config = session.configuration();
+        let source =
+            match carina_aws_types::AwsCredentialsSource::from_declared_keys("awscc", |name| {
+                match config
+                    .wire_attributes()
+                    .get(name)
+                    .map(|value| value.value())
+                {
+                    Some(carina_provider_protocol::types::Value::String(value)) => {
+                        Some(value.as_str())
+                    }
+                    _ => None,
+                }
+            }) {
+                Ok(source) => source,
+                Err(error) => {
+                    return Box::pin(async move {
+                        Err(ProviderError::invalid_input(error.to_string()))
+                    });
+                }
+            };
         let region =
             carina_core::utils::extract_region_from_attrs(config.attributes(), "ap-northeast-1");
         let cfg = extract_provider_config(config.attributes());
@@ -225,7 +240,7 @@ impl ProviderFactory for AwsccProviderFactory {
         #[cfg(target_arch = "wasm32")]
         let diagnostics = carina_plugin_sdk::ProviderDiagnostics::guest();
         Box::pin(async move {
-            let provider = AwsccProvider::new_with_config(&region, &cfg, diagnostics).await;
+            let provider = AwsccProvider::new_with_config(&region, &cfg, diagnostics, source).await;
             Ok(InitializeOutcome::unavailable().with_provider(Box::new(provider)))
         })
     }
@@ -268,8 +283,8 @@ impl ProviderFactory for AwsccProviderFactory {
 pub(crate) fn provider_config_schema() -> ValidatedConfigSchema {
     use carina_core::schema::AttributeType;
 
-    // Configuration is public; WASM credentials use the typed AWS host import.
-    ValidatedConfigSchema::builder()
+    // Declared credentials are Optional secrets; other configuration is public.
+    carina_aws_types::with_aws_credential_attributes(ValidatedConfigSchema::builder())
         .attribute("region", crate::schemas::catalog::aws_region())
         .attribute(
             "allowed_account_ids",
@@ -315,7 +330,7 @@ pub(crate) fn extract_provider_config(
 /// Terraform AWS provider's `assume_role` (MVP field set: `role_arn`,
 /// `session_name`, `external_id`, `duration`). When present, the
 /// provider chains an `sts:AssumeRole` call on top of base credentials
-/// (host-supplied on wasm32, the default chain natively) (awscc#260).
+/// from the declared key attributes (awscc#260).
 fn assume_role_attribute_type() -> carina_core::schema::AttributeType {
     use carina_core::schema::{AttributeType, StructField};
     AttributeType::struct_(
@@ -392,15 +407,6 @@ impl Provider for AwsccProvider {
 
     fn name(&self) -> &str {
         "awscc"
-    }
-
-    fn required_permissions(&self, id: &ResourceId, op: PlanOp) -> ProviderResult<Vec<String>> {
-        Ok(
-            schemas::generated::required_permissions(&id.resource_type, op)
-                .iter()
-                .map(|permission| (*permission).to_string())
-                .collect(),
-        )
     }
 
     fn read(
@@ -530,29 +536,54 @@ mod tests {
     }
 
     #[test]
-    fn provider_config_attributes_are_public() {
+    fn provider_config_attributes_declare_optional_secret_keys() {
         let factory = AwsccProviderFactory;
         let witness = factory.schema_witness();
         let attributes = witness.config().parts();
         assert_eq!(
             attributes.keys().map(String::as_str).collect::<Vec<_>>(),
             [
+                "access_key_id",
                 "allowed_account_ids",
                 "assume_role",
                 "forbidden_account_ids",
-                "region"
+                "region",
+                "secret_access_key",
+                "session_token",
             ]
         );
         for (name, attribute) in attributes {
             assert_eq!(
                 attribute.secrecy(),
-                carina_core::schema::ConfigSecrecy::Public,
-                "AWSCC provider config attribute {name} must remain public"
+                match name.as_str() {
+                    "access_key_id" | "secret_access_key" | "session_token" =>
+                        carina_core::schema::ConfigSecrecy::Secret(
+                            carina_core::schema::SecretRequirement::Optional
+                        ),
+                    _ => carina_core::schema::ConfigSecrecy::Public,
+                },
+                "unexpected secrecy for AWSCC provider config attribute {name}"
             );
         }
-        assert!(
-            factory.credential_defaults().is_empty(),
-            "AWSCC credentials must continue to use the typed AWS host import"
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn factory_without_declared_keys_returns_missing_key_message() {
+        let factory = AwsccProviderFactory;
+        let session =
+            carina_core::provider::ProviderPlan::state_only().test_session("awscc", None, None);
+        let error =
+            carina_core::provider::ProviderBoundary::initialize_for_test(&factory, &session)
+                .await
+                .err()
+                .expect("missing keys must reject factory initialization");
+        assert_eq!(
+            error.to_string(),
+            "provider awscc: no AWS credentials: AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY are not set.\n\
+Providers read keys only from AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and AWS_SESSION_TOKEN; a profile named in AWS_PROFILE is not used by providers, even though the S3 state backend can use it.\n\
+Export the keys first, for example:\n  eval \"$(aws configure export-credentials --profile <profile> --format env)\"\n\
+or run carina under `aws-vault exec <profile> --`."
         );
     }
 
@@ -643,59 +674,6 @@ mod tests {
             carina_core::utils::extract_region_from_attrs(&attributes, "ap-northeast-1"),
             "awscc.Region.us_west_2"
         );
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    async fn provider_for_required_permissions_tests() -> AwsccProvider {
-        use winterbaume_cloudcontrol::CloudControlService;
-        use winterbaume_core::MockAws;
-
-        let mock = MockAws::builder()
-            .with_service(CloudControlService::new())
-            .build();
-        let config = mock.sdk_config("us-east-1").await;
-
-        AwsccProvider::from_sdk_config(
-            BoundedSdkConfig::for_test(config),
-            &AwsccProviderConfig::default(),
-        )
-        .await
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    #[tokio::test]
-    async fn required_permissions_returns_cfn_handler_actions_for_known_resource() {
-        let provider = provider_for_required_permissions_tests().await;
-        let id = ResourceId::with_provider_identity(
-            "awscc",
-            "elasticloadbalancingv2.LoadBalancer",
-            "test",
-            None,
-        );
-
-        let permissions = Provider::required_permissions(&provider, &id, PlanOp::Create)
-            .expect("permission lookup should succeed");
-
-        assert!(!permissions.is_empty());
-        assert!(
-            permissions
-                .iter()
-                .any(|p| p == "elasticloadbalancing:CreateLoadBalancer"),
-            "expected LoadBalancer create permissions to include \
-             elasticloadbalancing:CreateLoadBalancer, got {permissions:?}"
-        );
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    #[tokio::test]
-    async fn required_permissions_returns_empty_vec_for_unknown_resource() {
-        let provider = provider_for_required_permissions_tests().await;
-        let id = ResourceId::with_provider_identity("awscc", "example.Unknown", "test", None);
-
-        let permissions = Provider::required_permissions(&provider, &id, PlanOp::Create)
-            .expect("permission lookup should succeed");
-
-        assert!(permissions.is_empty());
     }
 
     fn list_of(items: &[&str]) -> Value {

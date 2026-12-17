@@ -51,6 +51,7 @@ impl BoundedSdkConfig {
         region: &str,
         assume_role: Option<&AssumeRoleConfig>,
         diagnostics: carina_plugin_sdk::ProviderDiagnostics,
+        source: carina_aws_types::AwsCredentialsSource,
     ) -> Self {
         let base = Self::new(
             carina_aws_types::load_sdk_config(
@@ -58,7 +59,7 @@ impl BoundedSdkConfig {
                 timeout_config(),
                 retry_config(),
                 diagnostics,
-                None,
+                source,
             )
             .await,
         );
@@ -79,7 +80,7 @@ impl BoundedSdkConfig {
         Self::new(self.0.with_source(provider))
     }
 
-    // Service clients share the bounded config, including host credentials on wasm32.
+    // Service clients share the bounded config, including the declared credentials source.
     // KMS requires InitializedState. Every service handle installs the resend guard.
     pub(crate) fn clients(&self) -> SdkClients {
         SdkClients {
@@ -174,7 +175,7 @@ mod tests {
                 super::timeout_config(),
                 super::retry_config(),
                 carina_plugin_sdk::ProviderDiagnostics::from_session(&session),
-                Some(expected.clone().into()),
+                expected.clone().into(),
             )
             .await,
         );
