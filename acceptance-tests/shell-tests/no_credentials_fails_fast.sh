@@ -42,12 +42,23 @@ WORK_DIR="$(mktemp -d)"
 WORK_DIR="$(cd "$WORK_DIR" && pwd -P)"
 TEST_HOME="$WORK_DIR/home"
 CASE_DIR="$WORK_DIR/case"
-mkdir -p "$TEST_HOME" "$CASE_DIR"
+mkdir -p "$TEST_HOME/.aws" "$CASE_DIR"
 
 cleanup() {
     rm -rf "$WORK_DIR"
 }
 trap cleanup EXIT
+
+cat > "$TEST_HOME/.aws/credentials" <<'EOF'
+[some-profile]
+aws_access_key_id = AKIAFAKEPROFILEKEY00
+aws_secret_access_key = fakeprofilesecretvalue0000000000000000000
+EOF
+
+cat > "$TEST_HOME/.aws/config" <<'EOF'
+[profile some-profile]
+region = us-east-1
+EOF
 
 cat > "$CASE_DIR/main.crn" <<EOF
 provider awscc {
@@ -119,6 +130,11 @@ assert_missing_keys() {
     done
     if grep -Fq 'Retrying' <<< "$output"; then
         echo "FAIL: carina apply retried a non-transient credentials failure" >&2
+        echo "$output" >&2
+        exit 1
+    fi
+    if grep -Fq -e 'AKIAFAKEPROFILEKEY00' -e 'fakeprofilesecretvalue0000000000000000000' <<< "$output"; then
+        echo "FAIL: carina apply exposed profile credentials" >&2
         echo "$output" >&2
         exit 1
     fi
