@@ -149,7 +149,6 @@ fn every_generated_schema_has_consistent_identity_declarations() {
     let admitted = ValidatedProviderSchemaWitness::new(
         resources,
         AwsccProviderFactory.schema_witness().config().clone(),
-        Default::default(),
         schemas::assignability_edges(),
     );
     let witness = admitted.unwrap_or_else(|error| {
@@ -173,7 +172,6 @@ fn every_generated_schema_preserves_identity_and_member_layers_over_protocol() {
     ValidatedProviderSchemaWitness::new(
         resources,
         AwsccProviderFactory.schema_witness().config().clone(),
-        Default::default(),
         schemas::assignability_edges(),
     )
     .expect("transported schemas must retain one definition per identity");

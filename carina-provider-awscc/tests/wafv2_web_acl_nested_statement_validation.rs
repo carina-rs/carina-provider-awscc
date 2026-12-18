@@ -6,9 +6,7 @@ use carina_core::provider::{
     ProviderFactory, collect_schemas, provider_custom_types_from_factories,
 };
 use carina_core::resource::{AuthoredResource as Resource, AuthoredValue as Value, ConcreteValue};
-use carina_core::schema::{
-    ReferenceForms, SchemaRegistry, ValidatedConfigSchema, ValidatedProviderSchemaWitness,
-};
+use carina_core::schema::{SchemaRegistry, ValidatedConfigSchema, ValidatedProviderSchemaWitness};
 use carina_core::test_utils::legacy_validate_resources as validate_resources;
 use carina_provider_awscc::schemas::generated::wafv2::web_acl::wafv2_web_acl_config;
 use indexmap::IndexMap;
@@ -35,10 +33,9 @@ impl ProviderFactory for Wafv2SchemaFactory {
     fn create_provider(
         &self,
         _session: &carina_core::provider::ProviderSession,
-        _initialize_outcome: carina_core::provider::InitializeOutcomeMint,
     ) -> carina_core::provider::BoxFuture<
         '_,
-        carina_core::provider::ProviderResult<carina_core::provider::ProviderInitialization>,
+        carina_core::provider::ProviderResult<Box<dyn carina_core::provider::Provider>>,
     > {
         Box::pin(async {
             Err(carina_core::provider::ProviderError::internal(
@@ -55,7 +52,6 @@ impl ProviderFactory for Wafv2SchemaFactory {
         ValidatedProviderSchemaWitness::new(
             self.schemas(),
             ValidatedConfigSchema::default(),
-            ReferenceForms::new(),
             carina_provider_awscc::schemas::assignability_edges(),
         )
         .expect("WebACL schema-only witness must be valid")

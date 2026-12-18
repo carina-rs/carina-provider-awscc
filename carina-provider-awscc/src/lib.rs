@@ -46,11 +46,11 @@ use carina_core::parser::ConfigurationAttributes;
 
 use carina_core::provider::{
     AppliedIdentifier, BoxFuture, CanonicalProviderConfigAttributes, CreateAttempt, CreateFailure,
-    CreateOutcome, CreateRequest, DeleteAttempt, InitializeOutcome, InitializeOutcomeMint,
-    Provider, ProviderError, ProviderFactory, ProviderInitialization, ProviderNormalizer,
-    ProviderReadyDataSource, ProviderResult, ProviderSession, ProviderValidationInputs,
-    ReadOutcome, ReadRequest, ResumeCreateRequest, ResumeFailure, ResumeOutcome, SavedAttrs,
-    StateTransformMap, UpdateAttempt, UpdateOutcome, UpdateRequest, ready_noop,
+    CreateOutcome, CreateRequest, DeleteAttempt, Provider, ProviderError, ProviderFactory,
+    ProviderNormalizer, ProviderReadyDataSource, ProviderResult, ProviderSession,
+    ProviderValidationInputs, ReadOutcome, ReadRequest, ResumeCreateRequest, ResumeFailure,
+    ResumeOutcome, SavedAttrs, StateTransformMap, UpdateAttempt, UpdateOutcome, UpdateRequest,
+    ready_noop,
 };
 use carina_core::resource::{ConcreteValue, ProviderResource, ResourceId, State, Value};
 use carina_core::schema::{
@@ -115,9 +115,7 @@ impl Provider for ComparisonOnlyProvider {
     }
 }
 
-/// Build the comparison router used by tests. AWSCC declares no reference
-/// forms and initialization reports scope unavailable,
-/// so tests resolve the same pair through core's initialized-provider route.
+/// Build the comparison router used by tests.
 #[doc(hidden)]
 #[cfg(all(not(target_arch = "wasm32"), any(test, feature = "test-utils")))]
 pub fn test_comparison_router() -> carina_core::provider::ProviderRouter {
@@ -204,8 +202,7 @@ impl ProviderFactory for AwsccProviderFactory {
     fn create_provider(
         &self,
         session: &ProviderSession,
-        _initialize_outcome: InitializeOutcomeMint,
-    ) -> BoxFuture<'_, ProviderResult<ProviderInitialization>> {
+    ) -> BoxFuture<'_, ProviderResult<Box<dyn Provider>>> {
         // `_binding` is intentionally unused: the AWS Cloud Control
         // factory does not cache instances, so each call already
         // produces an independent `AwsccProvider`. The host uses the
@@ -241,14 +238,13 @@ impl ProviderFactory for AwsccProviderFactory {
         let diagnostics = carina_plugin_sdk::ProviderDiagnostics::guest();
         Box::pin(async move {
             let provider = AwsccProvider::new_with_config(&region, &cfg, diagnostics, source).await;
-            Ok(InitializeOutcome::unavailable().with_provider(Box::new(provider)))
+            Ok(Box::new(provider) as Box<dyn Provider>)
         })
     }
 
     fn create_normalizer(
         &self,
         _session: &ProviderSession,
-        _initialize_outcome: InitializeOutcomeMint,
     ) -> BoxFuture<'_, ProviderResult<Box<dyn ProviderNormalizer>>> {
         Box::pin(async { Ok(Box::new(AwsccNormalizer) as Box<dyn ProviderNormalizer>) })
     }

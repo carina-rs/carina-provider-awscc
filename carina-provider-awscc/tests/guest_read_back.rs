@@ -41,9 +41,6 @@ mod guest {
         fn schemas(&self) -> Vec<ValidatedResourceSchema> {
             unreachable!("this fixture only polls read-back continuations")
         }
-        fn reference_forms(&self) -> ReferenceForms {
-            unreachable!("this fixture only polls read-back continuations")
-        }
         fn assignability_edges(&self) -> Vec<AssignabilityEdge> {
             schemas::assignability_edges()
         }
@@ -59,7 +56,7 @@ mod guest {
         fn initialize(
             &mut self,
             attrs: &BTreeMap<String, proto::Value>,
-        ) -> Result<proto::ReferenceScope, proto::ProviderError> {
+        ) -> Result<(), proto::ProviderError> {
             unreachable!("this fixture only polls read-back continuations")
         }
         fn read(

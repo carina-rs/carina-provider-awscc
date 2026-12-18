@@ -10,11 +10,11 @@ version = "0.14.0"
 # Every crate in this workspace must build against the same carina and
 # carina-aws-types revisions; pin them once here so they cannot drift apart.
 [workspace.dependencies]
-carina-core = { git = "https://github.com/carina-rs/carina", rev = "c733b635fef98989d72665857ebd9707890a6a60" }
-carina-plugin-host = { git = "https://github.com/carina-rs/carina", rev = "c733b635fef98989d72665857ebd9707890a6a60" }
-carina-plugin-sdk = { git = "https://github.com/carina-rs/carina", rev = "c733b635fef98989d72665857ebd9707890a6a60" }
-carina-provider-protocol = { git = "https://github.com/carina-rs/carina", rev = "c733b635fef98989d72665857ebd9707890a6a60" }
-carina-provider-resolver = { git = "https://github.com/carina-rs/carina", rev = "c733b635fef98989d72665857ebd9707890a6a60" }
+carina-core = { git = "https://github.com/carina-rs/carina", rev = "7f8a7200434c3bb891c3263b6206a93ceca0b409" }
+carina-plugin-host = { git = "https://github.com/carina-rs/carina", rev = "7f8a7200434c3bb891c3263b6206a93ceca0b409" }
+carina-plugin-sdk = { git = "https://github.com/carina-rs/carina", rev = "7f8a7200434c3bb891c3263b6206a93ceca0b409" }
+carina-provider-protocol = { git = "https://github.com/carina-rs/carina", rev = "7f8a7200434c3bb891c3263b6206a93ceca0b409" }
+carina-provider-resolver = { git = "https://github.com/carina-rs/carina", rev = "7f8a7200434c3bb891c3263b6206a93ceca0b409" }
 # Disable defaults here so every inherited dependency uses explicit service features.
-carina-aws-types = { git = "https://github.com/carina-rs/carina-provider-aws", rev = "bdc4c65e1860fd1dcc0907d80a0a1f434e770b52", default-features = false }
-carina-docgen = { git = "https://github.com/carina-rs/carina-provider-aws", rev = "bdc4c65e1860fd1dcc0907d80a0a1f434e770b52" }
+carina-aws-types = { git = "https://github.com/carina-rs/carina-provider-aws", rev = "292d13c7f0ef0b8d4fdb74ef24d289a6ec401671", default-features = false }
+carina-docgen = { git = "https://github.com/carina-rs/carina-provider-aws", rev = "292d13c7f0ef0b8d4fdb74ef24d289a6ec401671" }

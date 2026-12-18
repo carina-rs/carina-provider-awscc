@@ -270,15 +270,13 @@ async fn sns_topic_create_then_read_omits_inline_subscriptions_and_preserves_tag
     let comparison = router
         .comparison_for(&registry, &desired.id)
         .expect("SNS Topic comparison context");
-    let result = comparison
-        .context()
-        .with_references(
-            &carina_core::references::prepare_empty_for_tests(),
-            &desired.id,
-            |context| diff(&desired, &current, &saved, None, comparison, context),
-        )
-        .expect("AWSCC fixtures must not require reference resolution")
-        .expect("schema-bound diff should succeed");
+    let result = carina_core::differ::PlanningComparison::with_references(
+        &carina_core::references::prepare_empty_for_tests(),
+        &desired.id,
+        |context| diff(&desired, &current, &saved, None, comparison, context),
+    )
+    .expect("AWSCC fixtures must not require reference resolution")
+    .expect("schema-bound diff should succeed");
     assert!(
         matches!(result, Diff::NoChange(_)),
         "inline Subscription read-back must not produce a diff: {result:?}"
@@ -323,15 +321,13 @@ async fn sns_topic_empty_archive_policy_readback_is_absent_and_no_change() {
     let comparison = router
         .comparison_for(&registry, &desired.id)
         .expect("SNS Topic comparison context");
-    let result = comparison
-        .context()
-        .with_references(
-            &carina_core::references::prepare_empty_for_tests(),
-            &desired.id,
-            |context| diff(&desired, &current, &saved, None, comparison, context),
-        )
-        .expect("AWSCC fixtures must not require reference resolution")
-        .expect("schema-bound diff should succeed");
+    let result = carina_core::differ::PlanningComparison::with_references(
+        &carina_core::references::prepare_empty_for_tests(),
+        &desired.id,
+        |context| diff(&desired, &current, &saved, None, comparison, context),
+    )
+    .expect("AWSCC fixtures must not require reference resolution")
+    .expect("schema-bound diff should succeed");
     assert!(
         matches!(result, Diff::NoChange(_)),
         "empty ArchivePolicy read-back must not produce a diff: {result:?}"

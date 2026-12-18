@@ -45,7 +45,6 @@ impl SavedStateSchemas {
             let witness = ValidatedProviderSchemaWitness::new(
                 resources,
                 ValidatedConfigSchema::default(),
-                Default::default(),
                 Vec::new(),
             )
             .expect("saved-state shapes retain coherent enum identities");
