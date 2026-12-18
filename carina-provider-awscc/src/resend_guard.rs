@@ -23,8 +23,9 @@ use carina_aws_types::sdk::cloudcontrol::{
     error::SdkError,
     operation::create_resource::{CreateResourceError, CreateResourceOutput},
 };
+use carina_aws_types::wasi_http::transport_connector_error_for_test;
 use carina_aws_types::{FinalAttempt, SendClassification};
-use carina_plugin_sdk::wasi_http::{SendPhase, transport_connector_error_for_test};
+use carina_plugin_sdk::wasi_http::SendPhase;
 
 use crate::provider::{AwsccProviderConfig, NotIssuedCreate};
 use crate::sdk_config::assert_bounded_policy;

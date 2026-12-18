@@ -51,8 +51,9 @@ use the guest runtime's handle. Never use a global diagnostics handle.
 credentials, including provider-level `assume_role` output through `with_source`.
 Complete credentials retain expiry, account ID, provider name and properties.
 Never install a raw signing credentials provider. `in_region` and `with_policy`
-preserve registration and diagnostics. On WASM, `AwsSdkParts` installs the WASI
-HTTP transport. Service regions default to `ap-northeast-1`.
+preserve registration and diagnostics. On WASM,
+`carina_aws_types::wasi_http::AwsSdkParts` installs the WASI HTTP transport.
+Service regions default to `ap-northeast-1`.
 
 Offline tests inject synthetic credentials and emulator transports with
 `BoundedSdkConfig::for_test`, backed by native-only `AwsSdkConfig::for_test`.
