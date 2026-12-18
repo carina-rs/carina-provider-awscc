@@ -108,13 +108,11 @@ pub fn assignability_edges() -> Vec<AssignabilityEdge> {
     Vec::new()
 }
 
-/// Return the provider's aggregate schema witness. Reference forms are empty
-/// until AWSCC reference forms are designed as separate feature work.
+/// Return the provider's aggregate schema witness.
 pub fn provider_schema_witness() -> ValidatedProviderSchemaWitness {
     ValidatedProviderSchemaWitness::new(
         all_schemas(),
         crate::provider_config_schema(),
-        Default::default(),
         assignability_edges(),
     )
     .expect("AWSCC provider schemas must form one valid aggregate witness")

@@ -402,24 +402,22 @@ mod tests {
         let comparison = router
             .comparison_for(&registry, &desired.id)
             .expect("HostedZone comparison context");
-        let diff = comparison
-            .context()
-            .with_references(
-                &carina_core::references::prepare_empty_for_tests(),
-                &desired.id,
-                |context| {
-                    carina_core::differ::diff(
-                        &desired,
-                        current,
-                        &saved_attrs,
-                        None,
-                        comparison,
-                        context,
-                    )
-                },
-            )
-            .expect("AWSCC fixtures must not require reference resolution")
-            .expect("schema-bound diff should succeed");
+        let diff = carina_core::differ::PlanningComparison::with_references(
+            &carina_core::references::prepare_empty_for_tests(),
+            &desired.id,
+            |context| {
+                carina_core::differ::diff(
+                    &desired,
+                    current,
+                    &saved_attrs,
+                    None,
+                    comparison,
+                    context,
+                )
+            },
+        )
+        .expect("AWSCC fixtures must not require reference resolution")
+        .expect("schema-bound diff should succeed");
         assert!(
             matches!(diff, carina_core::differ::Diff::NoChange(_)),
             "expected no diff for Route53 HostedZone name with trailing dot, got {diff:?}"

@@ -6255,24 +6255,22 @@ mod tests {
         let comparison = router
             .comparison_for(&registry, &desired.id)
             .expect("ResponseHeadersPolicy comparison context");
-        let diff = comparison
-            .context()
-            .with_references(
-                &carina_core::references::prepare_empty_for_tests(),
-                &desired.id,
-                |context| {
-                    carina_core::differ::diff(
-                        &desired,
-                        &current.to_snapshot(),
-                        &saved_attrs,
-                        None,
-                        comparison,
-                        context,
-                    )
-                },
-            )
-            .expect("AWSCC fixtures must not require reference resolution")
-            .expect("schema-bound diff should succeed");
+        let diff = carina_core::differ::PlanningComparison::with_references(
+            &carina_core::references::prepare_empty_for_tests(),
+            &desired.id,
+            |context| {
+                carina_core::differ::diff(
+                    &desired,
+                    &current.to_snapshot(),
+                    &saved_attrs,
+                    None,
+                    comparison,
+                    context,
+                )
+            },
+        )
+        .expect("AWSCC fixtures must not require reference resolution")
+        .expect("schema-bound diff should succeed");
         assert!(
             matches!(diff, carina_core::differ::Diff::NoChange(_)),
             "provider-filled empty security-header objects must not produce a diff: {diff:?}"
@@ -6392,24 +6390,22 @@ mod tests {
         let comparison = router
             .comparison_for(&registry, &desired.id)
             .expect("CloudFront Function comparison context");
-        let diff = comparison
-            .context()
-            .with_references(
-                &carina_core::references::prepare_empty_for_tests(),
-                &desired.id,
-                |context| {
-                    carina_core::differ::diff(
-                        &desired,
-                        &current.to_snapshot(),
-                        &saved_attrs,
-                        None,
-                        comparison,
-                        context,
-                    )
-                },
-            )
-            .expect("AWSCC fixtures must not require reference resolution")
-            .expect("schema-bound diff should succeed");
+        let diff = carina_core::differ::PlanningComparison::with_references(
+            &carina_core::references::prepare_empty_for_tests(),
+            &desired.id,
+            |context| {
+                carina_core::differ::diff(
+                    &desired,
+                    &current.to_snapshot(),
+                    &saved_attrs,
+                    None,
+                    comparison,
+                    context,
+                )
+            },
+        )
+        .expect("AWSCC fixtures must not require reference resolution")
+        .expect("schema-bound diff should succeed");
         assert!(
             matches!(diff, carina_core::differ::Diff::NoChange(_)),
             "omitted AutoPublish must be reconciled from persisted provenance: {diff:?}"
@@ -6455,24 +6451,22 @@ mod tests {
         let comparison = router
             .comparison_for(&registry, &desired.id)
             .expect("CloudFront Function comparison context");
-        let diff = comparison
-            .context()
-            .with_references(
-                &carina_core::references::prepare_empty_for_tests(),
-                &desired.id,
-                |context| {
-                    carina_core::differ::diff(
-                        &desired,
-                        &current.to_snapshot(),
-                        &saved_attrs,
-                        None,
-                        comparison,
-                        context,
-                    )
-                },
-            )
-            .expect("AWSCC fixtures must not require reference resolution")
-            .expect("schema-bound diff should succeed");
+        let diff = carina_core::differ::PlanningComparison::with_references(
+            &carina_core::references::prepare_empty_for_tests(),
+            &desired.id,
+            |context| {
+                carina_core::differ::diff(
+                    &desired,
+                    &current.to_snapshot(),
+                    &saved_attrs,
+                    None,
+                    comparison,
+                    context,
+                )
+            },
+        )
+        .expect("AWSCC fixtures must not require reference resolution")
+        .expect("schema-bound diff should succeed");
         assert!(
             matches!(
                 diff,

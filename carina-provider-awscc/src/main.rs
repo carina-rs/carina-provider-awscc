@@ -37,8 +37,7 @@ use carina_core::resource::{
 };
 #[cfg(any(target_arch = "wasm32", test))]
 use carina_core::schema::{
-    AssignabilityEdge, ReferenceForms, SchemaKind, SchemaRegistry, ValidatedConfigSchema,
-    ValidatedResourceSchema,
+    AssignabilityEdge, SchemaKind, SchemaRegistry, ValidatedConfigSchema, ValidatedResourceSchema,
 };
 
 #[cfg(any(target_arch = "wasm32", test))]
@@ -863,10 +862,6 @@ impl CarinaProvider for AwsccProcessProvider {
         schemas::all_schemas()
     }
 
-    fn reference_forms(&self) -> ReferenceForms {
-        ReferenceForms::new()
-    }
-
     fn assignability_edges(&self) -> Vec<AssignabilityEdge> {
         schemas::assignability_edges()
     }
@@ -914,7 +909,7 @@ impl CarinaProvider for AwsccProcessProvider {
     fn initialize(
         &mut self,
         attrs: &BTreeMap<String, proto::Value>,
-    ) -> Result<proto::ReferenceScope, proto::ProviderError> {
+    ) -> Result<(), proto::ProviderError> {
         let source = credentials_source_from_attrs(attrs)
             .map_err(|error| CoreProviderError::invalid_input(error.to_string()))?;
         let core_attrs: ConfigurationAttributes<_> =
@@ -943,10 +938,7 @@ impl CarinaProvider for AwsccProcessProvider {
             return Err(err.clone());
         }
         self.provider = Some(provider);
-        // This change declares no ReferenceForm table. Returning an available
-        // scope would therefore add no capability; in particular, do not add
-        // a new STS call solely to discover an account for an empty forms set.
-        Ok(proto::ReferenceScope::Unavailable)
+        Ok(())
     }
 
     fn config_completions(&self) -> HashMap<String, Vec<proto::CompletionValue>> {

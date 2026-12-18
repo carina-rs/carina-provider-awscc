@@ -432,14 +432,12 @@ async fn assert_budget_tags_round_trip(resource: Resource, environment: &str) {
     let saved = RawSavedAttrs::default().lift(&registry);
     let router = carina_provider_awscc::test_comparison_router();
     let comparison = router.comparison_for(&registry, &desired.id).unwrap();
-    let result = comparison
-        .context()
-        .with_references(
-            &carina_core::references::prepare_empty_for_tests(),
-            &desired.id,
-            |context| diff(&desired, &current, &saved, None, comparison, context),
-        )
-        .unwrap()
-        .unwrap();
+    let result = carina_core::differ::PlanningComparison::with_references(
+        &carina_core::references::prepare_empty_for_tests(),
+        &desired.id,
+        |context| diff(&desired, &current, &saved, None, comparison, context),
+    )
+    .unwrap()
+    .unwrap();
     assert!(matches!(result, Diff::NoChange(_)), "{result:?}");
 }

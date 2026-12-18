@@ -7,9 +7,7 @@ use carina_core::parser::{ProviderContext, parse_file};
 use carina_core::provider::{
     ProviderFactory, collect_schemas, provider_custom_types_from_factories,
 };
-use carina_core::schema::{
-    ReferenceForms, SchemaRegistry, ValidatedConfigSchema, ValidatedProviderSchemaWitness,
-};
+use carina_core::schema::{SchemaRegistry, ValidatedConfigSchema, ValidatedProviderSchemaWitness};
 use carina_core::test_utils::{
     legacy_validate_resources as validate_resources, load_canonical_buffer_configuration,
 };
@@ -40,10 +38,9 @@ impl ProviderFactory for SchedulerSchemaFactory {
     fn create_provider(
         &self,
         _session: &carina_core::provider::ProviderSession,
-        _initialize_outcome: carina_core::provider::InitializeOutcomeMint,
     ) -> carina_core::provider::BoxFuture<
         '_,
-        carina_core::provider::ProviderResult<carina_core::provider::ProviderInitialization>,
+        carina_core::provider::ProviderResult<Box<dyn carina_core::provider::Provider>>,
     > {
         Box::pin(async {
             Err(carina_core::provider::ProviderError::internal(
@@ -63,7 +60,6 @@ impl ProviderFactory for SchedulerSchemaFactory {
         ValidatedProviderSchemaWitness::new(
             self.schemas(),
             ValidatedConfigSchema::default(),
-            ReferenceForms::new(),
             carina_provider_awscc::schemas::assignability_edges(),
         )
         .expect("Scheduler schema-only witness must be valid")
