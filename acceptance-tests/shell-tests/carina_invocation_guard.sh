@@ -24,7 +24,7 @@ while IFS= read -r -d '' script; do
             fake_assignment = path == "shell-tests/account_creds.sh" ||
                 path == "shell-tests/multi_step_runners.sh" || path == "shell-tests/previous_release.sh" ||
                 path == "shell-tests/plan_verify_step.sh" || path == "shell-tests/state_helpers.sh" ||
-                path == "shell-tests/trusted_local_provider.sh" || path == "shell-tests/secret_env_account_guard.sh" ||
+                path == "shell-tests/trusted_local_provider.sh" || path == "shell-tests/secret_env_decrypt_tag.sh" ||
                 path == "shell-tests/no_credentials_fails_fast.sh" || path == "shared/tests/run_registry_test.sh"
             literal_allowed = real_allowed || fake_assignment
             previous_assignment = fake_assignment || path == "shared/_account_creds.sh" ||

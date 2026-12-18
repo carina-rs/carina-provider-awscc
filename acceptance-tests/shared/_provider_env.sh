@@ -1,13 +1,15 @@
 #!/bin/bash
-# Resolve the local awscc provider WASM used by the acceptance harness, grant
-# that exact file credential consent, and accept its declared egress for every
-# carina subprocess.
+# Resolve the local awscc provider WASM used by the acceptance harness and, for
+# fixtures with a provider aws block, the sibling aws WASM (_TEST_AWS_WASM).
+# Grant those exact files credential consent and accept their declared egress
+# for every carina subprocess.
 #
 # Callers must set PROJECT_ROOT before sourcing this file. The top-level runner
 # sources it after building the provider; custom suites source it through
 # _helpers.sh after the provider build exists.
 
 _TEST_AWSCC_WASM="${_TEST_AWSCC_WASM:-$PROJECT_ROOT/target/wasm32-wasip2/release/carina-provider-awscc.wasm}"
+_TEST_AWS_WASM="${_TEST_AWS_WASM:-}"
 _TEST_OPERATOR_TRUST_LOCAL_PROVIDER="${CARINA_TRUST_LOCAL_PROVIDER:-}"
 _TEST_OPERATOR_ACCEPT_EGRESS="${CARINA_ACCEPT_EGRESS:-}"
 _TEST_OPERATOR_ACCEPT_CREDENTIALS="${CARINA_ACCEPT_CREDENTIALS:-}"
@@ -60,11 +62,11 @@ export_local_provider_trust() {
     local grants=""
     local credential_sources=""
 
-    for variable_name in _TEST_AWSCC_WASM CARINA_PREVIOUS_PROVIDER_WASM; do
+    for variable_name in _TEST_AWSCC_WASM _TEST_AWS_WASM CARINA_PREVIOUS_PROVIDER_WASM; do
         resolve_provider_wasm_path "$variable_name" || return 1
     done
 
-    for variable_name in _TEST_AWSCC_WASM CARINA_PREVIOUS_PROVIDER_WASM; do
+    for variable_name in _TEST_AWSCC_WASM _TEST_AWS_WASM CARINA_PREVIOUS_PROVIDER_WASM; do
         configured_path="${!variable_name:-}"
         if [ -n "$configured_path" ]; then
             if [[ "$variable_name" == CARINA_PREVIOUS_* ]]; then
@@ -86,21 +88,35 @@ export_local_provider_trust() {
     export CARINA_ACCEPT_EGRESS CARINA_ACCEPT_CREDENTIALS CARINA_TRUST_LOCAL_PROVIDER
 }
 
+# resolve_sibling_base comes from _helpers.sh.
+ensure_aws_wasm() {
+    if [ -z "${_TEST_AWS_WASM:-}" ]; then
+        _TEST_AWS_WASM="${SIBLING_BASE:-$(resolve_sibling_base)}/carina-provider-aws/target/wasm32-wasip2/release/carina-provider-aws.wasm"
+    fi
+    export_local_provider_trust
+}
+
 _inject_provider_source_filter() {
     sed \
         -e '/^provider awscc {/a\
   source = "file://'"$_TEST_AWSCC_WASM"'"\
-  version = "'"$PROVIDER_VERSION"'"'
+  version = "'"$PROVIDER_VERSION"'"' \
+        -e '/^provider aws {/a\
+  source = "file://'"$_TEST_AWS_WASM"'"'
 }
 
 # inject_provider_source: Create a temporary directory containing a .crn file
-# with the local awscc provider source/version injected and assign it to a
-# caller variable.
+# with the local awscc provider source/version and aws provider source injected
+# and assign it to a caller variable.
 # Args: original_crn_file output_variable
 inject_provider_source() {
     local original="$1"
     local output_variable="$2"
     local tmp_dir
+
+    if grep -q '^provider aws {' "$original"; then
+        ensure_aws_wasm || return 1
+    fi
 
     tmp_dir=$(mktemp -d) || return 1
 

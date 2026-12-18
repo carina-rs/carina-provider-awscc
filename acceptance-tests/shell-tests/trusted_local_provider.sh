@@ -54,6 +54,7 @@ run_helpers_case() {
     local awscc_wasm="$2"
     local operator_credentials="$3"
     local operator_acceptance="$4"
+    local aws_wasm="${5:-}"
 
     (
         cd "$working_dir"
@@ -65,6 +66,7 @@ run_helpers_case() {
             AWS_SECURITY_TOKEN="inherited-security-token" \
             CARINA_BIN="$CARINA_STUB" \
             _TEST_AWSCC_WASM="$awscc_wasm" \
+            _TEST_AWS_WASM="$aws_wasm" \
             HELPERS_FILE="$HELPERS_FILE" \
             TEST_OPERATOR_ACCEPTANCE="$operator_acceptance" \
             TEST_OPERATOR_CREDENTIALS="$operator_credentials" \
@@ -123,6 +125,7 @@ assert_rejected_provider_path() {
 mkdir -p "$WORK_DIR/bin" "$WORK_DIR/providers" "$WORK_DIR/relative"
 CARINA_STUB="$WORK_DIR/bin/carina"
 AWSCC_WASM="$WORK_DIR/providers/awscc.wasm"
+AWS_WASM="$WORK_DIR/providers/aws.wasm"
 OPERATOR_WASM="$WORK_DIR/providers/operator.wasm"
 RELATIVE_WASM="$WORK_DIR/relative/awscc.wasm"
 COLON_WASM="$WORK_DIR/providers/colon:awscc.wasm"
@@ -135,7 +138,7 @@ COLON_LINK_WASM="$COLON_LINK_DIR/awscc.wasm"
 COMMA_LINK_WASM="$COMMA_LINK_DIR/awscc.wasm"
 INJECTION_SOURCE="$WORK_DIR/injection.crn"
 mkdir -p "$COLON_TARGET_DIR" "$COMMA_TARGET_DIR"
-touch "$CARINA_STUB" "$AWSCC_WASM" "$OPERATOR_WASM" \
+touch "$CARINA_STUB" "$AWSCC_WASM" "$AWS_WASM" "$OPERATOR_WASM" \
     "$RELATIVE_WASM" "$COLON_WASM" "$COMMA_WASM" \
     "$COLON_TARGET_DIR/awscc.wasm" "$COMMA_TARGET_DIR/awscc.wasm"
 ln -s "$COLON_TARGET_DIR" "$COLON_LINK_DIR"
@@ -152,12 +155,17 @@ provider aws {
 CRN
 
 AWSCC_WASM_ABS="$(absolute_file_path "$AWSCC_WASM")"
+AWS_WASM_ABS="$(absolute_file_path "$AWS_WASM")"
 OPERATOR_WASM_ABS="$(absolute_file_path "$OPERATOR_WASM")"
 RELATIVE_WASM_ABS="$(absolute_file_path "$RELATIVE_WASM")"
 
 actual="$(run_helpers_case "$WORK_DIR" "$AWSCC_WASM" "" "")"
 expected="file://$AWSCC_WASM_ABS"$'\n'"file://$AWSCC_WASM_ABS"
 assert_equal "single provider access" "$expected" "$actual"
+
+actual="$(run_helpers_case "$WORK_DIR" "$AWSCC_WASM" "" "" "$AWS_WASM")"
+expected="file://$AWSCC_WASM_ABS,file://$AWS_WASM_ABS"$'\n'"file://$AWSCC_WASM_ABS,file://$AWS_WASM_ABS"
+assert_equal "awscc and aws provider access" "$expected" "$actual"
 
 actual="$(run_helpers_case "$WORK_DIR" "relative/awscc.wasm" "" "")"
 expected="file://$RELATIVE_WASM_ABS"$'\n'"file://$RELATIVE_WASM_ABS"
@@ -195,6 +203,7 @@ fi
 INJECTED_DIR="$(env \
     PROJECT_ROOT="$PROJECT_ROOT" \
     _TEST_AWSCC_WASM="$AWSCC_WASM" \
+    _TEST_AWS_WASM="$AWS_WASM" \
     PROVIDER_ENV_FILE="$PROVIDER_ENV_FILE" \
     INJECTION_SOURCE="$INJECTION_SOURCE" \
     /bin/bash -c '
@@ -210,8 +219,13 @@ grep -F "source = \"file://$AWSCC_WASM_ABS\"" <<< "$AWSCC_BLOCK" >/dev/null || \
     fail "awscc provider source was not injected"
 grep -F "version = \"$EXPECTED_PROVIDER_VERSION\"" <<< "$AWSCC_BLOCK" >/dev/null || \
     fail "awscc provider version was not injected"
-if grep -q '^  source = ' <<< "$AWS_BLOCK" || grep -q '^  version = ' <<< "$AWS_BLOCK"; then
-    fail "aws provider block received metadata for the awscc provider"
+grep -F "source = \"file://$AWS_WASM_ABS\"" <<< "$AWS_BLOCK" >/dev/null || \
+    fail "aws provider source was not injected"
+if grep -q '^  version = ' <<< "$AWS_BLOCK"; then
+    fail "aws provider block received a version"
+fi
+if grep -F "$AWSCC_WASM_ABS" <<< "$AWS_BLOCK" >/dev/null; then
+    fail "aws provider block received the awscc source"
 fi
 rm -rf "$INJECTED_DIR"
 
@@ -223,6 +237,7 @@ MODE_BEFORE="$(file_mode "$IN_PLACE_DIR/main.crn")"
 env \
     CARINA_BIN="$CARINA_STUB" \
     _TEST_AWSCC_WASM="$AWSCC_WASM" \
+    _TEST_AWS_WASM="$AWS_WASM" \
     HELPERS_FILE="$HELPERS_FILE" \
     TEST_SCRIPT_DIR="$SCRIPT_DIR" \
     IN_PLACE_DIR="$IN_PLACE_DIR" \
@@ -235,10 +250,13 @@ MODE_AFTER="$(file_mode "$IN_PLACE_DIR/main.crn")"
 assert_equal "in-place injection preserves mode" "$MODE_BEFORE" "$MODE_AFTER"
 grep -F "source = \"file://$AWSCC_WASM_ABS\"" "$IN_PLACE_DIR/main.crn" >/dev/null || \
     fail "in-place injector did not use the shared provider filter"
+grep -F "source = \"file://$AWS_WASM_ABS\"" "$IN_PLACE_DIR/main.crn" >/dev/null || \
+    fail "in-place injector did not inject the aws provider source"
 
 if env \
     CARINA_BIN="$CARINA_STUB" \
     _TEST_AWSCC_WASM="$AWSCC_WASM" \
+    _TEST_AWS_WASM="$AWS_WASM" \
     HELPERS_FILE="$HELPERS_FILE" \
     TEST_SCRIPT_DIR="$SCRIPT_DIR" \
     IN_PLACE_DIR="$IN_PLACE_DIR" \
