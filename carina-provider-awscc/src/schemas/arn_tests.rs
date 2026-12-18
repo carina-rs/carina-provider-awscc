@@ -154,6 +154,7 @@ const SHARED_UTILITIES: &[&str] = &[
     "SendClassification::MaybeSent",
     "Transience",
     "load_sdk_config",
+    "wasi_http::transport_connector_error_for_test",
 ];
 
 // SDK access is deliberately shared. No other module gets an implicit exemption
