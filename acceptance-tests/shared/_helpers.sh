@@ -63,7 +63,7 @@ inject_provider_source_dir() {
     local crn_file
     local tmp_file
 
-    if grep -R -q '^provider aws {' "$dir"; then
+    if grep -R -q --include='*.crn' '^provider aws {' "$dir"; then
         ensure_aws_wasm || return 1
     fi
 

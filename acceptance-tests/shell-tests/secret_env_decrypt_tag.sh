@@ -86,9 +86,11 @@ run_case() {
 
     CASE_STATUS=0
     CASE_OUTPUT="$(
-        unset AWS_PROFILE SCRIPT_DIR
+        unset AWS_PROFILE SCRIPT_DIR SIBLING_BASE
         if [ "$name" = missing-aws-wasm ]; then
-            export _TEST_AWS_WASM="$WORK_DIR/missing/aws.wasm"
+            unset _TEST_AWS_WASM
+            export SIBLING_BASE="$WORK_DIR/empty-siblings"
+            mkdir -p "$SIBLING_BASE"
         fi
         if [ "$#" -gt 0 ]; then
             export AWS_PROFILE="$1"
@@ -112,6 +114,8 @@ assert_rejected "unset AWS_PROFILE"
 
 run_case missing-aws-wasm carina-test-003
 assert_rejected "missing aws provider WASM"
+[[ "$CASE_OUTPUT" == *"ERROR: configured provider WASM does not exist (_TEST_AWS_WASM):"* ]] || \
+    fail "missing aws provider WASM did not report the missing build: $CASE_OUTPUT"
 [ ! -s "$AWS_STUB_LOG" ] || fail "missing aws provider WASM invoked kms encrypt"
 
 touch "$AWS_KMS_STUB_FAIL"
