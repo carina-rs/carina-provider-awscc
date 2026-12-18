@@ -432,7 +432,8 @@ mod tests {
 
     #[test]
     fn typed_retryability_sdk_io_retains_awscc_transport_policy() {
-        use carina_plugin_sdk::wasi_http::{SendPhase, transport_connector_error_for_test};
+        use carina_aws_types::wasi_http::transport_connector_error_for_test;
+        use carina_plugin_sdk::wasi_http::SendPhase;
 
         // The shared AWS classifier treats this code-less WASI I/O failure as
         // permanent. AWSCC's existing read policy treats unannotated I/O

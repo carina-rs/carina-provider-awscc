@@ -19,9 +19,10 @@ use aws_smithy_runtime_api::client::http::{
 use aws_smithy_runtime_api::client::orchestrator::HttpRequest;
 use aws_smithy_runtime_api::client::result::ConnectorError;
 use aws_types::region::Region;
+use carina_aws_types::wasi_http::transport_connector_error_for_test;
 use carina_core::provider::{CreateFailureKind, PatchOp, UpdatePatch};
 use carina_core::resource::{ConcreteValue, Resource, State, Value};
-use carina_plugin_sdk::wasi_http::{SendPhase, transport_connector_error_for_test};
+use carina_plugin_sdk::wasi_http::SendPhase;
 use carina_provider_awscc::provider::AwsccProviderConfig;
 use carina_provider_awscc::{AwsccProvider, BoundedSdkConfig};
 
