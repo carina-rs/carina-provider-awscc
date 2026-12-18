@@ -97,12 +97,19 @@ ensure_aws_wasm() {
 }
 
 _inject_provider_source_filter() {
-    sed \
+    local args=(
         -e '/^provider awscc {/a\
   source = "file://'"$_TEST_AWSCC_WASM"'"\
-  version = "'"$PROVIDER_VERSION"'"' \
-        -e '/^provider aws {/a\
+  version = "'"$PROVIDER_VERSION"'"'
+    )
+    # Direct callers without an aws WASM must leave aws provider blocks unchanged.
+    if [ -n "$_TEST_AWS_WASM" ]; then
+        args+=(
+            -e '/^provider aws {/a\
   source = "file://'"$_TEST_AWS_WASM"'"'
+        )
+    fi
+    sed "${args[@]}"
 }
 
 # inject_provider_source: Create a temporary directory containing a .crn file

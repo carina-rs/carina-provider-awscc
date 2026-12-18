@@ -5,6 +5,8 @@
 source "$(dirname "$0")/../../shared/_helpers.sh"
 
 acceptance_registry_account > /dev/null
+# Resolve the aws WASM before KMS and registration so a missing build leaves no registry entry.
+ensure_aws_wasm || exit 1
 
 echo "Test: secret(aws.kms.decrypt(...)) with KMS"
 echo ""
@@ -78,7 +80,9 @@ assert_no_plaintext() {
 }
 
 run_step "step1: apply" capture_output "$TEMP_DIR/apply.log" "$CARINA_BIN" apply --auto-approve .
-plan_verify_step "step2: plan-verify"
+plan_verify_step "step2: plan-verify" > "$TEMP_DIR/plan-verify.log"
+sed "s/$PLAINTEXT/<plaintext>/g" "$TEMP_DIR/plan-verify.log"
+assert_no_plaintext "assert: plan-verify output excludes plaintext" "$TEMP_DIR/plan-verify.log"
 
 assert_state_resource_count "assert: 1 resource created" "1" "$WORK_DIR"
 assert_no_plaintext "assert: apply output excludes plaintext" "$TEMP_DIR/apply.log"
@@ -93,7 +97,9 @@ assert_state_value "assert: decrypted tag is redacted" \
 
 # Verify the actual AWS resource has the decrypted value
 # (plan idempotency confirms the value was sent correctly)
-plan_verify_step "step3: plan still idempotent"
+plan_verify_step "step3: plan still idempotent" > "$TEMP_DIR/plan-verify-again.log"
+sed "s/$PLAINTEXT/<plaintext>/g" "$TEMP_DIR/plan-verify-again.log"
+assert_no_plaintext "assert: second plan-verify output excludes plaintext" "$TEMP_DIR/plan-verify-again.log"
 
 run_step "step4: destroy" capture_output "$TEMP_DIR/destroy.log" "$CARINA_BIN" destroy --auto-approve .
 assert_no_plaintext "assert: destroy output excludes plaintext" "$TEMP_DIR/destroy.log"

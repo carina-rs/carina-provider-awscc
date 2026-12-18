@@ -41,6 +41,7 @@ if [ "$#" -eq 6 ] && [ "$1 $2 $3" = 'configure export-credentials --profile' ] &
         'export AWS_SECRET_ACCESS_KEY=FAKESECRETVALUE0123456789' \
         'export AWS_SESSION_TOKEN=FAKESESSIONTOKEN'
 elif [ "$#" -ge 2 ] && [ "$1 $2" = 'kms encrypt' ]; then
+    echo "kms" >> "$AWS_STUB_LOG"
     if [ -f "$AWS_KMS_STUB_FAIL" ]; then
         echo 'An error occurred (AccessDeniedException) when calling the Encrypt operation: access denied' >&2
         exit 254
@@ -78,12 +79,17 @@ run_case() {
 
     export CARINA_ACCEPTANCE_HOME="$WORK_DIR/$name/registry"
     export CARINA_LOG="$WORK_DIR/$name/carina.log"
+    export AWS_STUB_LOG="$WORK_DIR/$name/aws.log"
     mkdir -p "$CARINA_ACCEPTANCE_HOME"
     : > "$CARINA_LOG"
+    : > "$AWS_STUB_LOG"
 
     CASE_STATUS=0
     CASE_OUTPUT="$(
         unset AWS_PROFILE SCRIPT_DIR
+        if [ "$name" = missing-aws-wasm ]; then
+            export _TEST_AWS_WASM="$WORK_DIR/missing/aws.wasm"
+        fi
         if [ "$#" -gt 0 ]; then
             export AWS_PROFILE="$1"
         fi
@@ -103,6 +109,10 @@ assert_rejected() {
 
 run_case unset-profile
 assert_rejected "unset AWS_PROFILE"
+
+run_case missing-aws-wasm carina-test-003
+assert_rejected "missing aws provider WASM"
+[ ! -s "$AWS_STUB_LOG" ] || fail "missing aws provider WASM invoked kms encrypt"
 
 touch "$AWS_KMS_STUB_FAIL"
 run_case kms-failure carina-test-003
