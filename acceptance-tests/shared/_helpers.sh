@@ -52,15 +52,20 @@ carina_install_account_creds_shim
 # Build with: cargo build -p carina-provider-awscc --target wasm32-wasip2 --release
 source "$HELPERS_DIR/_provider_env.sh" || exit 1
 
-# inject_provider_source_dir: Inject local awscc provider metadata into all
-# .crn files in a directory in place. The temporary file is created next to
-# the original so the final rename is atomic, and cp -p preserves its mode.
+# inject_provider_source_dir: Inject local provider metadata into all .crn files
+# in a directory in place (awscc: source and version; aws: source only). The
+# temporary file is created next to the original so the final rename is atomic,
+# and cp -p preserves its mode.
 # Idempotent: skips files that already contain a 'source =' line.
 # Args: directory
 inject_provider_source_dir() {
     local dir="$1"
     local crn_file
     local tmp_file
+
+    if grep -R -q --include='*.crn' '^provider aws {' "$dir"; then
+        ensure_aws_wasm || return 1
+    fi
 
     while IFS= read -r -d '' crn_file; do
         if grep -q '^[[:space:]]*source[[:space:]]*=' "$crn_file" 2>/dev/null; then
