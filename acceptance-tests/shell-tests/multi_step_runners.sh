@@ -158,9 +158,9 @@ cp() {
 }
 STUB
 
-# Keep the actual shared cleanup and identifier-failure handling in the test.
+# Keep the actual shared plan, cleanup and identifier-failure helpers in the test.
 awk '
-    /^(cleanup_registered_work_dir|handle_identifier_read_failure)\(\) \{/ { copying = 1 }
+    /^(carina_plan_detailed|carina_plan_text|cleanup_registered_work_dir|handle_identifier_read_failure)\(\) \{/ { copying = 1 }
     copying { print }
     copying && /^\}/ { copying = 0 }
 ' "$SCRIPT_DIR/../shared/_helpers.sh" >> "$TEST_TMP/acceptance-tests/shared/_helpers.sh"
@@ -178,6 +178,10 @@ case "$1" in
     init) [ "$FAIL_AT" != init ] ;;
     apply|plan)
         command_name="$1"
+        if [ "$command_name" = plan ]; then
+            [ "${CARINA_WASI_HTTP_TRACE:-}" = 1 ] || exit 85
+            echo 'trace [awscc] carina-wasi-http-trace method=POST uri=https://cloudcontrolapi.example.invalid/ status=400 body_out=42' >&2
+        fi
         index=0
         [ ! -f ".$command_name-index" ] || index=$(<".$command_name-index")
         index=$((index + 1))
@@ -191,7 +195,12 @@ case "$1" in
         fi
         [ "$command_name" != plan ] || [ "$FAIL_AT" != plan_changes ] || exit 2
         if [ "$command_name" = plan ] && [ -f "${STUB_PLAN_OUTPUT:-}" ]; then
-            cat "$STUB_PLAN_OUTPUT"
+            # Interleave HTTP events inside/after strict known-diff and update plans.
+            awk '
+                { print }
+                /^Execution Plan:/ { print "carina-wasi-http-trace method=POST status=200 body_out=42" }
+                /^Plan:/ { print "trace [awscc] carina-wasi-http-trace method=POST status=400 body_out=42" }
+            ' "$STUB_PLAN_OUTPUT"
             exit 2
         fi
         ;;

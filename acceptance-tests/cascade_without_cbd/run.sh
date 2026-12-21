@@ -95,10 +95,10 @@ echo ""
 echo "── plan step2 (expect cascade) ──"
 swap_crn "$STEP2" "$WORK_DIR"
 PLAN_RC=0
-PLAN_OUTPUT=$(cd "$WORK_DIR" && "$CARINA_BIN" plan --detailed-exitcode . 2>&1) || PLAN_RC=$?
+PLAN_OUTPUT=$(cd "$WORK_DIR" && carina_plan_detailed -- .) || PLAN_RC=$?
 echo "$PLAN_OUTPUT"
 
-if [ "$PLAN_RC" -eq 2 ] && echo "$PLAN_OUTPUT" | grep -q "create before destroy"; then
+if [ "$PLAN_RC" -eq 2 ] && echo "$PLAN_OUTPUT" | carina_plan_text | grep -q "create before destroy"; then
     echo "  ✓ create_before_destroy auto-detected in plan"
     PASS=$((PASS + 1))
 else
@@ -114,7 +114,7 @@ echo ""
 echo "── plan-verify step2 ──"
 swap_crn "$STEP2" "$WORK_DIR"
 VERIFY_RC=0
-VERIFY_OUTPUT=$(cd "$WORK_DIR" && "$CARINA_BIN" plan --detailed-exitcode . 2>&1) || VERIFY_RC=$?
+VERIFY_OUTPUT=$(cd "$WORK_DIR" && carina_plan_detailed -- .) || VERIFY_RC=$?
 echo "$VERIFY_OUTPUT"
 
 if [ "$VERIFY_RC" -eq 0 ]; then

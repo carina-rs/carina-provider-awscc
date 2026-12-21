@@ -29,8 +29,8 @@ prepare_work_dir "$WORK_DIR"
 # Plan should detect the change
 printf "  %-50s" "step2: plan detects value change"
 PLAN_RC=0
-PLAN_OUTPUT=$("$CARINA_BIN" plan --detailed-exitcode . 2>&1) || PLAN_RC=$?
-if [ "$PLAN_RC" -eq 2 ] && echo "$PLAN_OUTPUT" | grep -q "max_drain_duration_seconds"; then
+PLAN_OUTPUT=$(carina_plan_detailed -- .) || PLAN_RC=$?
+if [ "$PLAN_RC" -eq 2 ] && echo "$PLAN_OUTPUT" | carina_plan_text | grep -q "max_drain_duration_seconds"; then
     echo "OK"
     TEST_PASSED=$((TEST_PASSED + 1))
 else
@@ -53,8 +53,8 @@ prepare_work_dir "$WORK_DIR"
 # Plan should detect the removal
 printf "  %-50s" "step3: plan detects attribute removal"
 PLAN_RC=0
-PLAN_OUTPUT=$("$CARINA_BIN" plan --detailed-exitcode . 2>&1) || PLAN_RC=$?
-if [ "$PLAN_RC" -eq 2 ] && echo "$PLAN_OUTPUT" | grep -q "max_drain_duration_seconds"; then
+PLAN_OUTPUT=$(carina_plan_detailed -- .) || PLAN_RC=$?
+if [ "$PLAN_RC" -eq 2 ] && echo "$PLAN_OUTPUT" | carina_plan_text | grep -q "max_drain_duration_seconds"; then
     echo "OK"
     TEST_PASSED=$((TEST_PASSED + 1))
 else

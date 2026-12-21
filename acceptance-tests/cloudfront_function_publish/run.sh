@@ -58,7 +58,7 @@ plan_verify() {
     printf "  %-55s " "plan-verify"
     local output
     local rc=0
-    output=$(cd "$work_dir" && run_with_timeout 600 "$CARINA_BIN" plan --detailed-exitcode . 2>&1) || rc=$?
+    output=$(cd "$work_dir" && carina_plan_detailed run_with_timeout 600 -- .) || rc=$?
 
     if [ "$rc" -eq 0 ]; then
         echo "OK"
@@ -79,7 +79,9 @@ plan_verify() {
 plan_function_code_update() {
     local output
     local rc=0
-    output=$(cd "$ACTIVE_WORK_DIR" && run_with_timeout 600 "$CARINA_BIN" plan --detailed-exitcode . 2>&1) || rc=$?
+    output=$(cd "$ACTIVE_WORK_DIR" && carina_plan_detailed run_with_timeout 600 -- .) || rc=$?
+    local plan_text
+    plan_text=$(carina_plan_text <<< "$output")
 
     if [ "$rc" -ne 2 ]; then
         echo "Expected a change plan with exit code 2, got $rc:" >&2
@@ -87,13 +89,13 @@ plan_function_code_update() {
         return 1
     fi
 
-    if grep -Eq '^[[:space:]]*-/\+[[:space:]]+awscc\.cloudfront\.Function([[:space:]]|$)|must be replaced' <<< "$output"; then
+    if grep -Eq '^[[:space:]]*-/\+[[:space:]]+awscc\.cloudfront\.Function([[:space:]]|$)|must be replaced' <<< "$plan_text"; then
         echo "CloudFront Function was planned for replacement, not an in-place update:" >&2
         echo "$output" >&2
         return 1
     fi
 
-    if ! grep -Eq '^[[:space:]]*~[[:space:]]+awscc\.cloudfront\.Function([[:space:]]|$)' <<< "$output"; then
+    if ! grep -Eq '^[[:space:]]*~[[:space:]]+awscc\.cloudfront\.Function([[:space:]]|$)' <<< "$plan_text"; then
         echo "CloudFront Function plan did not contain the in-place update marker:" >&2
         echo "$output" >&2
         return 1

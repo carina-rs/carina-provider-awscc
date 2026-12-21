@@ -28,6 +28,10 @@ set -euo pipefail
 
 command_name="${1:-}"
 printf '%s\n' "$*" >> "$STUB_COMMAND_LOG"
+if [ "$command_name" = plan ] && [ "${2:-}" = --detailed-exitcode ]; then
+    [ "${CARINA_WASI_HTTP_TRACE:-}" = 1 ] || exit 85
+    echo 'trace [awscc] carina-wasi-http-trace method=POST uri=https://cloudcontrolapi.example.invalid/ status=400 body_out=42' >&2
+fi
 case "$command_name" in
     plan|apply|destroy)
         [[ "${AWS_ACCESS_KEY_ID:-}" == FAKEKEY-* ]] || exit 81
@@ -411,6 +415,7 @@ standalone_root="$TEST_TMP/standalone-runner"
 mkdir -p "$standalone_root/acceptance-tests/shared" \
     "$standalone_root/acceptance-tests/sample" "$standalone_root/bin"
 cp "$RUN_TESTS" "$standalone_root/acceptance-tests/run-tests.sh"
+cp "$SHARED_DIR/_helpers.sh" "$standalone_root/acceptance-tests/shared/_helpers.sh"
 cp "$SHARED_DIR/_run_registry.sh" "$standalone_root/acceptance-tests/shared/_run_registry.sh"
 cp "$SHARED_DIR/_previous_release.sh" "$standalone_root/acceptance-tests/shared/_previous_release.sh"
 cp "$SHARED_DIR/_provider_env.sh" "$standalone_root/acceptance-tests/shared/_provider_env.sh"

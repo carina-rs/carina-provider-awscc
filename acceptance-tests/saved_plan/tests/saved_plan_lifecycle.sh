@@ -29,9 +29,9 @@ save_plan_step() {
     local rc=0
 
     printf "  %-50s" "$description"
-    output=$("$CARINA_BIN" plan --detailed-exitcode --out "$plan_file" . 2>&1) || rc=$?
+    output=$(carina_plan_detailed -- --out "$plan_file" .) || rc=$?
     if [ "$rc" -eq 2 ] && [ -f "$plan_file" ] &&
-       { [ -z "$pattern" ] || printf '%s\n' "$output" | grep -Eq -- "$pattern"; }; then
+       { [ -z "$pattern" ] || printf '%s\n' "$output" | carina_plan_text | grep -Eq -- "$pattern"; }; then
         echo "OK"
         TEST_PASSED=$((TEST_PASSED + 1))
     else

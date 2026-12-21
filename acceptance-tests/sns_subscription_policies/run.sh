@@ -233,9 +233,7 @@ plan_verify() {
 
     local output
     local rc=0
-    output=$(cd "$ACTIVE_WORK_DIR" && \
-        run_with_timeout 600 \
-            "$CARINA_BIN" plan --detailed-exitcode . 2>&1) || rc=$?
+    output=$(cd "$ACTIVE_WORK_DIR" && carina_plan_detailed run_with_timeout 600 -- .) || rc=$?
 
     if [ "$rc" -eq 0 ]; then
         echo "OK"

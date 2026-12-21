@@ -71,6 +71,9 @@ PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 # is resolved only if a stateful command actually accesses the registry.
 source "$SCRIPT_DIR/shared/_account_creds.sh"
 source "$SCRIPT_DIR/shared/_run_registry.sh"
+# Load just the plan functions; this runner owns initialization and cleanup.
+# shellcheck disable=SC1091
+CARINA_HELPERS_PLAN_ONLY=1 source "$SCRIPT_DIR/shared/_helpers.sh"
 
 # ── Parse options ─────────────────────────────────────────────────────
 ACCOUNT_START=""
@@ -2108,7 +2111,7 @@ if [ "$COMMAND" = "full" ]; then
 
                 # Post-apply plan verification (idempotency check)
                 echo "RUNNING plan-verify $REL_PATH"
-                PLAN_OUTPUT=$(cd "$CURRENT_STATE_DIR" && with_account_creds "$ACCOUNT" "$CARINA_BIN" plan --detailed-exitcode "$CURRENT_STATE_DIR" 2>&1)
+                PLAN_OUTPUT=$(cd "$CURRENT_STATE_DIR" && carina_plan_detailed with_account_creds "$ACCOUNT" -- "$CURRENT_STATE_DIR")
                 PLAN_RC=$?
                 if [ $INTERRUPTED -eq 1 ]; then
                     break
@@ -2291,8 +2294,7 @@ for TEST_FILE in "${TESTS[@]}"; do
             # Post-apply plan verification (idempotency check)
             # Use || to capture non-zero exit codes without triggering set -e
             PLAN_RC=0
-            PLAN_OUTPUT=$(cd "$STATE_DIR" && with_account_creds "$SINGLE_ACCOUNT" \
-                "$CARINA_BIN" plan --detailed-exitcode "$TARGET_PATH" 2>&1) || PLAN_RC=$?
+            PLAN_OUTPUT=$(cd "$STATE_DIR" && carina_plan_detailed with_account_creds "$SINGLE_ACCOUNT" -- "$TARGET_PATH") || PLAN_RC=$?
             if [ $PLAN_RC -eq 2 ]; then
                 echo "FAIL (plan-verify)"
                 ERRORS+=("$REL_PATH: Post-apply plan detected changes (not idempotent): $PLAN_OUTPUT (registry: $STATE_DIR)")
