@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Fixture commands must retain literal variable references.
+# shellcheck disable=SC2016
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -6,6 +8,7 @@ CHECKER="$SCRIPT_DIR/check-acceptance-plan-verify.sh"
 TEST_DIR=$(mktemp -d)
 trap 'rm -rf "$TEST_DIR"' EXIT
 failures=0
+detailed_plan_message='detailed carina plan outside carina_plan_detailed (drops the HTTP trace); use carina_plan_detailed or plan_verify_step'
 
 check_case() {
     local name="$1"
@@ -13,10 +16,11 @@ check_case() {
     local fixture="$3"
     local expected_message="${4:-}"
     local case_dir="$TEST_DIR/$name"
+    local fixture_path="$case_dir/${5:-fixture.sh}"
     local rc=0
 
-    mkdir -p "$case_dir"
-    printf '%s\n' "$fixture" > "$case_dir/fixture.sh"
+    mkdir -p "$(dirname "$fixture_path")"
+    printf '%s\n' "$fixture" > "$fixture_path"
     bash "$CHECKER" "$case_dir" > "$TEST_DIR/output" 2>&1 || rc=$?
     if [ "$rc" -eq "$expected_rc" ] &&
        { [ -z "$expected_message" ] || grep -Fq -- "$expected_message" "$TEST_DIR/output"; }; then
@@ -29,7 +33,8 @@ check_case() {
 }
 
 check_case run-step-plain-plan 1 'run_step "step2: plan-verify" "$CARINA_BIN" plan .'
-check_case run-step-detailed-plan 1 'run_step "x" "$CARINA_BIN" plan --detailed-exitcode .'
+check_case run-step-detailed-plan 1 'run_step "x" "$CARINA_BIN" plan --detailed-exitcode .' \
+    'run_step cannot verify a plan; use plan_verify_step'
 check_case captured-plain-plan 1 'out=$("$CARINA_BIN" plan . 2>&1) || true'
 check_case double-quoted-command-substitution 1 'echo "$("$CARINA_BIN" plan .)"' \
     'carina plan without --detailed-exitcode'
@@ -51,10 +56,44 @@ check_case single-quoted-run-step-plan 1 "run_step 'x' \"\$CARINA_BIN\" plan ." 
 check_case continued-run-step-plan 1 'run_step "x" \
     "$CARINA_BIN" plan --detailed-exitcode .' 'fixture.sh:1: run_step cannot verify a plan'
 check_case plan-verify-helper 0 'plan_verify_step "step2: plan-verify"'
-check_case captured-detailed-plan 0 'output=$(cd "$w" && "$CARINA_BIN" plan --detailed-exitcode . 2>&1) || rc=$?'
-check_case continued-captured-detailed-plan 0 'output=$(cd "$w" && with_account_creds run_with_timeout 600 "$CARINA_BIN" \
-    plan --detailed-exitcode . 2>&1) || rc=$?'
-check_case global-flag-detailed-plan 0 '"${CARINA_BIN}" --color never plan --detailed-exitcode .'
+check_case bare-detailed-plan 1 '"$CARINA_BIN" plan --detailed-exitcode .' "$detailed_plan_message"
+check_case captured-detailed-plan 1 'output=$(cd "$w" && "$CARINA_BIN" plan --detailed-exitcode . 2>&1) || rc=$?' \
+    "$detailed_plan_message"
+check_case continued-captured-detailed-plan 1 'output=$(cd "$w" && with_account_creds run_with_timeout 600 "$CARINA_BIN" \
+    plan --detailed-exitcode . 2>&1) || rc=$?' "fixture.sh:1: $detailed_plan_message"
+check_case global-flag-detailed-plan 1 '"${CARINA_BIN}" --color never plan --detailed-exitcode .' \
+    "$detailed_plan_message"
+check_case manually-traced-plan 1 'CARINA_WASI_HTTP_TRACE=1 "$CARINA_BIN" plan --detailed-exitcode .' \
+    "$detailed_plan_message"
+check_case detailed-plan-helper 0 'carina_plan_detailed -- .'
+check_case detailed-plan-prefix 0 'carina_plan_detailed run_with_timeout 600 -- .'
+check_case shared-helper-definition 0 'carina_plan_detailed() {
+    local command=()
+    command+=("$CARINA_BIN" plan --detailed-exitcode)
+    CARINA_WASI_HTTP_TRACE=1 "${command[@]}" "$@" 2>&1
+}' '' shared/_helpers.sh
+check_case outside-helper-definition 1 'carina_plan_detailed() {
+    :
+}
+"$CARINA_BIN" plan --detailed-exitcode .' "_helpers.sh:4: $detailed_plan_message" shared/_helpers.sh
+check_case helper-in-other-path 1 'carina_plan_detailed() {
+    "$CARINA_BIN" plan --detailed-exitcode .
+}' "$detailed_plan_message"
+check_case other-shared-helper 1 'other_helper() {
+    "$CARINA_BIN" plan --detailed-exitcode .
+}' "$detailed_plan_message" shared/_helpers.sh
+for fixture_path in shell-tests/account_creds.sh shell-tests/previous_release.sh \
+                    shell-tests/carina_invocation_guard_test.sh; do
+    check_case "exempt-${fixture_path##*/}" 0 '"$CARINA_BIN" plan --detailed-exitcode .' '' "$fixture_path"
+done
+check_case exempt-plain-plan 1 '"$CARINA_BIN" plan .' \
+    'carina plan without --detailed-exitcode' shell-tests/account_creds.sh
+check_case exempt-discarded-status 1 '"$CARINA_BIN" plan --detailed-exitcode . || true' \
+    'carina plan exit status discarded' shell-tests/account_creds.sh
+check_case unlisted-shell-test 1 '"$CARINA_BIN" plan --detailed-exitcode .' \
+    "$detailed_plan_message" shell-tests/other.sh
+check_case unlisted-shared-test 1 '"$CARINA_BIN" plan --detailed-exitcode .' \
+    "$detailed_plan_message" shared/tests/other.sh
 check_case quoted-plan-description 0 'echo "run carina plan to see the diff"'
 check_case double-quoted-plan-argument 0 '"$CARINA_BIN" apply "plan"'
 check_case single-quoted-plan-argument 0 "\"\$CARINA_BIN\" apply 'plan'"

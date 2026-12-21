@@ -71,7 +71,7 @@ record_step() {
 # It depends on the order CloudControl returns default_actions, so some runs show
 # no diff (the v0.19.0 run on 2026-12-13 for awscc#650 showed none).
 is_known_4469_diff() {
-    awk '
+    carina_plan_text <<< "$1" | awk '
         !in_plan {
             if ($0 == "Execution Plan:") in_plan = 1
             next
@@ -94,7 +94,7 @@ is_known_4469_diff() {
                 client_secret == 1 && unchanged_fields <= 1 && closing_brace == 1 &&
                 unchanged_attributes <= 1 && summary == 1)
         }
-    ' <<< "$1"
+    '
 }
 
 plan_verify() {
@@ -103,7 +103,7 @@ plan_verify() {
     printf "  %-55s " "plan-verify"
     local output
     local rc=0
-    output=$(cd "$work_dir" && run_with_timeout 600 "$CARINA_BIN" plan --detailed-exitcode . 2>&1) || rc=$?
+    output=$(cd "$work_dir" && carina_plan_detailed run_with_timeout 600 -- .) || rc=$?
 
     if [ "$rc" -eq 0 ]; then
         echo "OK"
@@ -136,7 +136,9 @@ plan_verify() {
 plan_in_place_update() {
     local output
     local rc=0
-    output=$(cd "$ACTIVE_WORK_DIR" && run_with_timeout 600 "$CARINA_BIN" plan --detailed-exitcode . 2>&1) || rc=$?
+    output=$(cd "$ACTIVE_WORK_DIR" && carina_plan_detailed run_with_timeout 600 -- .) || rc=$?
+    local plan_text
+    plan_text=$(carina_plan_text <<< "$output")
 
     if [ "$rc" -ne 2 ]; then
         echo "Expected a change plan with exit code 2, got $rc:" >&2
@@ -144,44 +146,44 @@ plan_in_place_update() {
         return 1
     fi
 
-    if grep -Eq '^[[:space:]]*((│|├|└|─)[[:space:]]*)*(-/\+|\+/-)[[:space:]]+awscc\.elasticloadbalancingv2\.(Listener|LoadBalancer|TargetGroup)([[:space:]]|$)|must be replaced' <<< "$output"; then
+    if grep -Eq '^[[:space:]]*((│|├|└|─)[[:space:]]*)*(-/\+|\+/-)[[:space:]]+awscc\.elasticloadbalancingv2\.(Listener|LoadBalancer|TargetGroup)([[:space:]]|$)|must be replaced' <<< "$plan_text"; then
         echo "Listener, ALB or target group was planned for replacement:" >&2
         echo "$output" >&2
         return 1
     fi
 
-    if ! grep -Eq '^[[:space:]]*((│|├|└|─)[[:space:]]*)*~[[:space:]]+awscc\.elasticloadbalancingv2\.Listener([[:space:]]|$)' <<< "$output"; then
+    if ! grep -Eq '^[[:space:]]*((│|├|└|─)[[:space:]]*)*~[[:space:]]+awscc\.elasticloadbalancingv2\.Listener([[:space:]]|$)' <<< "$plan_text"; then
         echo "Listener plan did not contain the in-place update marker:" >&2
         echo "$output" >&2
         return 1
     fi
 
-    if ! grep -Eq '^[[:space:]]*((│|├|└|─)[[:space:]]*)*~[[:space:]]+awscc\.elasticloadbalancingv2\.LoadBalancer[[:space:]]+alb([[:space:]]|$)' <<< "$output"; then
+    if ! grep -Eq '^[[:space:]]*((│|├|└|─)[[:space:]]*)*~[[:space:]]+awscc\.elasticloadbalancingv2\.LoadBalancer[[:space:]]+alb([[:space:]]|$)' <<< "$plan_text"; then
         echo "ALB plan did not contain the in-place update marker:" >&2
         echo "$output" >&2
         return 1
     fi
 
-    if ! grep -Eq '^[[:space:]]*((│|├|└|─)[[:space:]]*)*~[[:space:]]+awscc\.elasticloadbalancingv2\.TargetGroup[[:space:]]+target_group([[:space:]]|$)' <<< "$output"; then
+    if ! grep -Eq '^[[:space:]]*((│|├|└|─)[[:space:]]*)*~[[:space:]]+awscc\.elasticloadbalancingv2\.TargetGroup[[:space:]]+target_group([[:space:]]|$)' <<< "$plan_text"; then
         echo "Target group plan did not contain the in-place update marker:" >&2
         echo "$output" >&2
         return 1
     fi
 
-    if ! grep -Fq "'120' → '180'" <<< "$output" \
-        || ! grep -Fq "'60' → '90'" <<< "$output"; then
+    if ! grep -Fq "'120' → '180'" <<< "$plan_text" \
+        || ! grep -Fq "'60' → '90'" <<< "$plan_text"; then
         echo "Plan did not contain the expected ALB and target group attribute updates:" >&2
         echo "$output" >&2
         return 1
     fi
 
-    if ! grep -Fxq 'Plan: 0 to add, 3 to change, 0 to destroy.' <<< "$output"; then
+    if ! grep -Fxq 'Plan: 0 to add, 3 to change, 0 to destroy.' <<< "$plan_text"; then
         echo "Expected exactly three in-place updates in the plan summary:" >&2
         echo "$output" >&2
         return 1
     fi
 
-    if ! grep -Fxq 'Execution Plan:' <<< "$output"; then
+    if ! grep -Fxq 'Execution Plan:' <<< "$plan_text"; then
         echo "Plan did not contain the exact Execution Plan: header:" >&2
         echo "$output" >&2
         return 1
@@ -192,7 +194,7 @@ plan_in_place_update() {
         awk '
             $0 == "Execution Plan:" { in_plan = 1; next }
             in_plan { print }
-        ' <<< "$output" |
+        ' <<< "$plan_text" |
             sed -E 's/^[[:space:]]*((│|├|└|─)[[:space:]]*)*//' |
             awk '
                 $0 == "~ {value: \047120\047 → \047180\047, # (1 unchanged field hidden)}" ||

@@ -124,7 +124,7 @@ run_plan_expect_replace() {
 
     local output
     local rc=0
-    output=$(cd "$work_dir" && "$CARINA_BIN" plan --detailed-exitcode . 2>&1) || rc=$?
+    output=$(cd "$work_dir" && carina_plan_detailed -- .) || rc=$?
 
     if [ $rc -ne 2 ]; then
         echo "FAIL"
@@ -134,7 +134,7 @@ run_plan_expect_replace() {
         return 1
     fi
 
-    if ! grep -Eq "must be replaced|[1-9][0-9]* to replace" <<< "$output"; then
+    if ! carina_plan_text <<< "$output" | grep -Eq "must be replaced|[1-9][0-9]* to replace"; then
         echo "FAIL"
         echo "  ERROR: plan exited with changes but did not show a replacement:"
         echo "  $output"
@@ -242,7 +242,7 @@ run_plan_verify() {
 
     local output
     local rc
-    output=$(cd "$work_dir" && "$CARINA_BIN" plan --detailed-exitcode . 2>&1) || rc=$?
+    output=$(cd "$work_dir" && carina_plan_detailed -- .) || rc=$?
     rc=${rc:-0}
 
     if [ $rc -eq 2 ]; then

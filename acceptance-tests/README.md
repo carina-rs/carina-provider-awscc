@@ -11,6 +11,13 @@ Each carina invocation uses the keys valid at its start without refreshing them,
 so a session about to expire can fail a long apply; re-run `aws sso login` before
 long runs.
 
+Every post-apply plan runs with `CARINA_WASI_HTTP_TRACE=1`, so a failed
+plan-verify includes the provider's HTTP answers in its slot log. For a
+`+ create` immediately after apply, the `cloudcontrolapi` POST trace line with
+`status=400` means GetResource answered not-found; `status=200` means success
+with no properties. Mask these lines like any other log before pasting them
+into a public issue, including account IDs, resource names, and hosts.
+
 ## Persistent run registry and cleanup
 
 Stateful acceptance tests register each fixture under

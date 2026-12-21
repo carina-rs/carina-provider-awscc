@@ -4,6 +4,38 @@
 # Usage: source this file from test scripts:
 #   source "$(dirname "$0")/../../shared/_helpers.sh"
 
+# carina_plan_detailed [prefix command/args...] -- [plan args...] <directory>
+# Keep stdout/stderr merged in their original order, and return carina's status.
+carina_plan_detailed() {
+    local command=()
+    while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
+        command+=("$1")
+        shift
+    done
+    if [ "$#" -eq 0 ]; then
+        echo "ERROR: carina_plan_detailed expects [prefix...] -- [plan args...] <directory>" >&2
+        return 2
+    fi
+    shift
+    command+=("$CARINA_BIN" plan --detailed-exitcode)
+    CARINA_WASI_HTTP_TRACE=1 "${command[@]}" "$@" 2>&1
+}
+
+# Parse plan text without HTTP events; retain the original output for failure logs.
+# provider_text presents events as "trace [<provider>] [context: ]<message>".
+carina_plan_text() {
+    awk '
+        /^[[:space:]]*carina-wasi-http-trace([[:space:]]|$)/ { next }
+        /^[[:space:]]*trace[[:space:]]+\[[^]]+\][[:space:]]+(.*: )?carina-wasi-http-trace([[:space:]]|$)/ { next }
+        { print }
+    '
+}
+
+# The top-level runner owns its own initialization, credentials, and EXIT trap.
+if [ "${CARINA_HELPERS_PLAN_ONLY:-0}" = 1 ]; then
+    return 0
+fi
+
 set -e
 
 # Every suite using these helpers registers its cleanup account from AWS_PROFILE.
@@ -207,7 +239,7 @@ plan_verify_step() {
     local rc=0
     prepare_work_dir "$(pwd)"
     printf "  %-50s" "$description"
-    output=$("$CARINA_BIN" plan --detailed-exitcode . 2>&1) || rc=$?
+    output=$(carina_plan_detailed -- .) || rc=$?
     case "$rc" in
         0)
             echo "OK"

@@ -178,7 +178,7 @@ run_plan_verify() {
 
     local output
     local rc
-    output=$(cd "$work_dir" && "$CARINA_BIN" plan --detailed-exitcode . 2>&1) || rc=$?
+    output=$(cd "$work_dir" && carina_plan_detailed -- .) || rc=$?
     rc=${rc:-0}
 
     if [ $rc -eq 2 ]; then

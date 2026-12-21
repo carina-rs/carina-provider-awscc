@@ -53,7 +53,7 @@ plan_verify() {
     printf "  %-55s " "plan-verify"
     local output
     local rc=0
-    output=$(cd "$work_dir" && run_with_timeout 3600 "$CARINA_BIN" plan --detailed-exitcode . 2>&1) || rc=$?
+    output=$(cd "$work_dir" && carina_plan_detailed run_with_timeout 3600 -- .) || rc=$?
 
     if [ $rc -eq 0 ]; then
         echo "OK"
