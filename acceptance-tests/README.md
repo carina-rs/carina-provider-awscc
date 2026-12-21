@@ -12,11 +12,14 @@ so a session about to expire can fail a long apply; re-run `aws sso login` befor
 long runs.
 
 Every post-apply plan runs with `CARINA_WASI_HTTP_TRACE=1`, so a failed
-plan-verify includes the provider's HTTP answers in its slot log. For a
-`+ create` immediately after apply, the `cloudcontrolapi` POST trace line with
-`status=400` means GetResource answered not-found; `status=200` means success
-with no properties. Mask these lines like any other log before pasting them
-into a public issue, including account IDs, resource names, and hosts.
+plan-verify includes the provider's and carina host's HTTP answers in its slot
+log. Each request appears as a
+`trace [awscc] carina-wasi-http-trace … status=…` line from the provider and a
+`carina-host-http-trace … status=…` line from carina's host. For a `+ create`
+immediately after apply, look at the `cloudcontrolapi` POSTs from that plan's
+refresh: `status=400` means GetResource answered not-found; `status=200` means
+success with no properties. Mask these lines like any other log before pasting
+them into a public issue, including account IDs, resource names, and hosts.
 
 ## Persistent run registry and cleanup
 

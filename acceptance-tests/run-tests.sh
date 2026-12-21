@@ -2289,7 +2289,7 @@ for TEST_FILE in "${TESTS[@]}"; do
             "$CARINA_BIN" "${COMMAND_ARGS[@]}" 2>&1) || COMMAND_RC=$?
     fi
 
-    if [ "$COMMAND_RC" -eq 0 ] && ! echo "$OUTPUT" | carina_plan_text | grep -q "failed"; then
+    if [ "$COMMAND_RC" -eq 0 ] && ! echo "$OUTPUT" | grep -q "failed"; then
         if [ "$COMMAND" = "apply" ]; then
             # Post-apply plan verification (idempotency check)
             # Use || to capture non-zero exit codes without triggering set -e

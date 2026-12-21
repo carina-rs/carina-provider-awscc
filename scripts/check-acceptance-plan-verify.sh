@@ -21,7 +21,8 @@ while IFS= read -r -d '' script; do
             while (match(text, /"([^"\\]|\\.)*"|\047[^\047]*\047|\\./)) {
                 masked = masked substr(text, 1, RSTART - 1)
                 token = substr(text, RSTART, RLENGTH)
-                if (token ~ /^["\047]\$(\{CARINA_BIN\}|CARINA_BIN)["\047]$/) {
+                if (token ~ /^["\047]\$(\{CARINA_BIN\}|CARINA_BIN)["\047]$/ ||
+                    token ~ /^["\047]--["\047]$/) {
                     masked = masked substr(token, 2, length(token) - 2)
                 } else {
                     masked = masked "_"
@@ -30,7 +31,7 @@ while IFS= read -r -d '' script; do
             }
             return masked text
         }
-        function check_line(line,    command, arguments, status_command, plan_reported) {
+        function check_line(line,    command, arguments, status_command, plan_reported, before) {
             if (path == "shared/_helpers.sh" && line ~ /^carina_plan_detailed\(\) \{$/) {
                 in_plan_helper = 1
             }
@@ -64,6 +65,29 @@ while IFS= read -r -d '' script; do
                 line ~ /\$(\{CARINA_BIN\}|CARINA_BIN)["\047]?[[:space:]]+plan([[:space:];|&()<>]|$)/ &&
                 line !~ /--detailed-exitcode/) {
                 report("carina plan without --detailed-exitcode (exits 0 even with changes); use plan_verify_step")
+            }
+
+            command = mask_quotes(line)
+            while (match(command, /(^|[[:space:];|&()<>])carina_plan_detailed/)) {
+                before = substr(command, 1, RSTART - 1)
+                command = substr(command, RSTART + RLENGTH)
+                # Ignore longer names, function definitions, and function lookups.
+                if (command !~ /^([[:space:]]|\)|$)/ ||
+                    command ~ /^[[:space:]]*\([[:space:]]*\)/ ||
+                    before ~ /(^|[;|&()])[[:space:]]*function[[:space:]]*$/ ||
+                    before ~ /(^|[;|&()])[[:space:]]*(declare|typeset)[[:space:]]+-[fF][[:space:]]*$/) {
+                    continue
+                }
+                arguments = command
+                sub(/[);|&].*$/, "", arguments)
+                if (arguments !~ /(^|[[:space:]<>])--([[:space:]<>]|$)/) {
+                    report("carina_plan_detailed without -- argument; use [prefix...] -- [plan args...] <directory>")
+                }
+                status_command = command
+                sub(/;.*$/, "", status_command)
+                if (status_command ~ /\|\|[[:space:]]*(true|:)([[:space:];|&()<>]|$)/) {
+                    report("carina_plan_detailed exit status discarded; check the status")
+                }
             }
 
             command = line

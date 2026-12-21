@@ -7,26 +7,28 @@
 # carina_plan_detailed [prefix command/args...] -- [plan args...] <directory>
 # Keep stdout/stderr merged in their original order, and return carina's status.
 carina_plan_detailed() {
-    local command=()
+    local prefix=()
     while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
-        command+=("$1")
+        prefix+=("$1")
         shift
     done
     if [ "$#" -eq 0 ]; then
         echo "ERROR: carina_plan_detailed expects [prefix...] -- [plan args...] <directory>" >&2
-        return 2
+        return 64
     fi
     shift
-    command+=("$CARINA_BIN" plan --detailed-exitcode)
-    CARINA_WASI_HTTP_TRACE=1 "${command[@]}" "$@" 2>&1
+    prefix+=("$CARINA_BIN" plan --detailed-exitcode)
+    CARINA_WASI_HTTP_TRACE=1 "${prefix[@]}" "$@" 2>&1
 }
 
-# Parse plan text without HTTP events; retain the original output for failure logs.
+# Parse plan text without HTTP events or suppression notices; keep failure logs intact.
 # provider_text presents events as "trace [<provider>] [context: ]<message>".
 carina_plan_text() {
     awk '
         /^[[:space:]]*carina-wasi-http-trace([[:space:]]|$)/ { next }
         /^[[:space:]]*trace[[:space:]]+\[[^]]+\][[:space:]]+(.*: )?carina-wasi-http-trace([[:space:]]|$)/ { next }
+        /^[[:space:]]*carina-host-http-trace(-phases)?([[:space:]]|$)/ { next }
+        /^[[:space:]]*[0-9]+ provider events suppressed[[:space:]]*$/ { next }
         { print }
     '
 }

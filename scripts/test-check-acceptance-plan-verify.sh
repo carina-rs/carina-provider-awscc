@@ -9,6 +9,8 @@ TEST_DIR=$(mktemp -d)
 trap 'rm -rf "$TEST_DIR"' EXIT
 failures=0
 detailed_plan_message='detailed carina plan outside carina_plan_detailed (drops the HTTP trace); use carina_plan_detailed or plan_verify_step'
+helper_status_message='carina_plan_detailed exit status discarded; check the status'
+helper_separator_message='carina_plan_detailed without -- argument; use [prefix...] -- [plan args...] <directory>'
 
 check_case() {
     local name="$1"
@@ -67,10 +69,34 @@ check_case manually-traced-plan 1 'CARINA_WASI_HTTP_TRACE=1 "$CARINA_BIN" plan -
     "$detailed_plan_message"
 check_case detailed-plan-helper 0 'carina_plan_detailed -- .'
 check_case detailed-plan-prefix 0 'carina_plan_detailed run_with_timeout 600 -- .'
+check_case captured-helper-plan 0 'output=$(cd "$w" && carina_plan_detailed -- .) || rc=$?'
+check_case continued-captured-helper-plan 0 'output=$(cd "$w" && carina_plan_detailed \
+    run_with_timeout 600 -- .) || rc=$?'
+check_case helper-quoted-separator 0 'carina_plan_detailed "--" .'
+check_case discarded-helper-status 1 'carina_plan_detailed -- . || true' "$helper_status_message"
+check_case discarded-helper-status-colon 1 'carina_plan_detailed run_with_timeout 600 -- . || :' "$helper_status_message"
+check_case discarded-captured-helper-status 1 'output=$(carina_plan_detailed -- .) || true' "$helper_status_message"
+check_case discarded-captured-helper-status-colon 1 'output=$(carina_plan_detailed -- .) || :' "$helper_status_message"
+check_case helper-without-separator 1 'carina_plan_detailed .' "$helper_separator_message"
+check_case captured-helper-without-separator 1 'output=$(carina_plan_detailed .) || rc=$?' "$helper_separator_message"
+check_case prefixed-helper-without-separator 1 'carina_plan_detailed run_with_timeout 600 .' "$helper_separator_message"
+check_case helper-without-arguments 1 'carina_plan_detailed' "$helper_separator_message"
+check_case captured-helper-without-arguments 1 'output=$(carina_plan_detailed) || rc=$?' "$helper_separator_message"
+check_case helper-later-separator 1 'carina_plan_detailed .; echo --' "$helper_separator_message"
+check_case continued-helper-without-separator 1 'output=$(carina_plan_detailed \
+    run_with_timeout 600 .) || rc=$?' "fixture.sh:1: $helper_separator_message"
+check_case helper-function-definition 0 'carina_plan_detailed() { :; }'
+check_case helper-spaced-function-definition 0 'carina_plan_detailed () { :; }'
+check_case helper-function-keyword-definition 0 'function carina_plan_detailed { :; }'
+check_case helper-function-lookup 0 'declare -F carina_plan_detailed >/dev/null'
+check_case quoted-helper-description 0 'echo "carina_plan_detailed . || true"'
+check_case helper-name-in-awk-pattern 0 "awk '
+    /^(carina_plan_detailed|carina_plan_text)\(\) \{/ { copying = 1 }
+'"
 check_case shared-helper-definition 0 'carina_plan_detailed() {
-    local command=()
-    command+=("$CARINA_BIN" plan --detailed-exitcode)
-    CARINA_WASI_HTTP_TRACE=1 "${command[@]}" "$@" 2>&1
+    local prefix=()
+    prefix+=("$CARINA_BIN" plan --detailed-exitcode)
+    CARINA_WASI_HTTP_TRACE=1 "${prefix[@]}" "$@" 2>&1
 }' '' shared/_helpers.sh
 check_case outside-helper-definition 1 'carina_plan_detailed() {
     :

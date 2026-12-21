@@ -14,6 +14,9 @@ CALL_LOG="$TEST_DIR/arguments"
 TRACE_ENV_LOG="$TEST_DIR/trace-env"
 PREFIX_LOG="$TEST_DIR/prefix"
 TRACE_LINE='carina-wasi-http-trace method=POST uri=https://cloudcontrolapi.example.invalid/ status=400 body_out=42'
+HOST_TRACE_LINE='carina-host-http-trace method=POST uri=https://cloudcontrolapi.example.invalid/ queue_ms=1 handler_ms=2 status=400'
+HOST_TRACE_PHASES_LINE='carina-host-http-trace-phases method=POST uri=https://cloudcontrolapi.example.invalid/ tcp_connect_ms=1 tls_handshake_ms=2 http_handshake_ms=3 send_request_ms=4'
+SUPPRESSED_LINE='42 provider events suppressed'
 STDOUT_FILE="$TEST_DIR/helper.stdout"
 AWSCC_WASM="$TEST_DIR/carina-provider-awscc.wasm"
 touch "$AWSCC_WASM"
@@ -98,6 +101,17 @@ echo 'PASS: plan-only loading has no suite side effects'
 
     prepare_work_dir() { :; }
 
+    # Invoke by variable so the static checker does not reject this invalid call.
+    plan_helper=carina_plan_detailed
+    : > "$CALL_LOG"
+    rc=0
+    output=$("$plan_helper" . 2>&1) || rc=$?
+    assert_equal 'missing separator returns a usage error, not plan changes' 64 "$rc"
+    assert_equal 'missing separator diagnostic' \
+        'ERROR: carina_plan_detailed expects [prefix...] -- [plan args...] <directory>' "$output"
+    assert_equal 'missing separator does not invoke carina' '' "$(<"$CALL_LOG")"
+    echo 'PASS: missing -- returns usage status 64 without invoking carina'
+
     # Direct calls preserve all carina statuses and the merged stream order.
     unset CARINA_WASI_HTTP_TRACE STUB_TRACE_FIRST
     export STUB_OUTPUT='fake plan line'
@@ -137,6 +151,7 @@ echo 'PASS: plan-only loading has no suite side effects'
     echo 'PASS: stderr-first output retains 2>&1 order'
 
     plan_text=$'Execution Plan:\n\n  ~ awscc.example.Resource test\n      description: '\''carina-wasi-http-trace is a value'\'
+    plan_text+=$'\n      host_trace: "carina-host-http-trace is a value"\n      host_phases: "carina-host-http-trace-phases is a value"\n      notice: "42 provider events suppressed"'
     plan_text+=$'\ntrace [awscc] an ordinary event\nPlan: 0 to add, 1 to change, 0 to destroy.'
     filtered=$(
         {
@@ -145,11 +160,14 @@ echo 'PASS: plan-only loading has no suite side effects'
             printf 'trace [awscc] %s\n' "$TRACE_LINE"
             printf '    trace [awscc] read: %s\n' "$TRACE_LINE"
             printf '    %s\n' "$TRACE_LINE"
+            printf '%s\n' "$HOST_TRACE_LINE" "$HOST_TRACE_PHASES_LINE" "$SUPPRESSED_LINE"
+            printf ' \t%s\n' "$HOST_TRACE_LINE" "$HOST_TRACE_PHASES_LINE" "$SUPPRESSED_LINE"
         } | carina_plan_text
     )
-    assert_equal 'plan parser filters raw/prefixed/contextual/indented HTTP events only' "$plan_text" "$filtered"
-    assert_equal 'trace-only text filters successfully' '' "$(printf '%s\n' "$TRACE_LINE" | carina_plan_text)"
-    echo 'PASS: parser filter keeps plan text and removes raw/prefixed HTTP events'
+    assert_equal 'plan parser filters provider/host HTTP traces and suppression notices only' "$plan_text" "$filtered"
+    assert_equal 'trace-only text filters successfully' '' \
+        "$(printf '%s\n' "$TRACE_LINE" "$HOST_TRACE_LINE" "$HOST_TRACE_PHASES_LINE" "$SUPPRESSED_LINE" | carina_plan_text)"
+    echo 'PASS: parser filter keeps plan text and removes provider/host HTTP traces and suppression notices'
 
     TEST_PASSED=3
     TEST_FAILED=5
