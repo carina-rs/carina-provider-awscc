@@ -10,11 +10,11 @@ version = "0.15.0"
 # Every crate in this workspace must build against the same carina and
 # carina-aws-types revisions; pin them once here so they cannot drift apart.
 [workspace.dependencies]
-carina-core = { git = "https://github.com/carina-rs/carina", rev = "7f8a7200434c3bb891c3263b6206a93ceca0b409" }
-carina-plugin-host = { git = "https://github.com/carina-rs/carina", rev = "7f8a7200434c3bb891c3263b6206a93ceca0b409" }
-carina-plugin-sdk = { git = "https://github.com/carina-rs/carina", rev = "7f8a7200434c3bb891c3263b6206a93ceca0b409" }
-carina-provider-protocol = { git = "https://github.com/carina-rs/carina", rev = "7f8a7200434c3bb891c3263b6206a93ceca0b409" }
-carina-provider-resolver = { git = "https://github.com/carina-rs/carina", rev = "7f8a7200434c3bb891c3263b6206a93ceca0b409" }
+carina-core = { git = "https://github.com/carina-rs/carina", rev = "e5a04e76499e9d14018baec70cb7fe1d366f81c4" }
+carina-plugin-host = { git = "https://github.com/carina-rs/carina", rev = "e5a04e76499e9d14018baec70cb7fe1d366f81c4" }
+carina-plugin-sdk = { git = "https://github.com/carina-rs/carina", rev = "e5a04e76499e9d14018baec70cb7fe1d366f81c4" }
+carina-provider-protocol = { git = "https://github.com/carina-rs/carina", rev = "e5a04e76499e9d14018baec70cb7fe1d366f81c4" }
+carina-provider-resolver = { git = "https://github.com/carina-rs/carina", rev = "e5a04e76499e9d14018baec70cb7fe1d366f81c4" }
 # Disable defaults here so every inherited dependency uses explicit service features.
-carina-aws-types = { git = "https://github.com/carina-rs/carina-provider-aws", rev = "292d13c7f0ef0b8d4fdb74ef24d289a6ec401671", default-features = false }
-carina-docgen = { git = "https://github.com/carina-rs/carina-provider-aws", rev = "292d13c7f0ef0b8d4fdb74ef24d289a6ec401671" }
+carina-aws-types = { git = "https://github.com/carina-rs/carina-provider-aws", rev = "fe309a1f6dd8cd7c4919fa4a7fd506fcdf0230d0", default-features = false }
+carina-docgen = { git = "https://github.com/carina-rs/carina-provider-aws", rev = "fe309a1f6dd8cd7c4919fa4a7fd506fcdf0230d0" }
