@@ -49,8 +49,8 @@ use carina_core::provider::{
     CreateOutcome, CreateRequest, DeleteAttempt, Provider, ProviderError, ProviderFactory,
     ProviderNormalizer, ProviderReadyDataSource, ProviderResult, ProviderSession,
     ProviderValidationInputs, ReadOutcome, ReadRequest, ResumeCreateRequest, ResumeFailure,
-    ResumeOutcome, SavedAttrs, StateTransformMap, UpdateAttempt, UpdateOutcome, UpdateRequest,
-    ready_noop,
+    ResumeOutcome, SavedAttrs, StateTransformMap, UnboundProvider, UpdateAttempt, UpdateOutcome,
+    UpdateRequest, ready_noop,
 };
 use carina_core::resource::{ConcreteValue, ProviderResource, ResourceId, State, Value};
 use carina_core::schema::{
@@ -202,7 +202,7 @@ impl ProviderFactory for AwsccProviderFactory {
     fn create_provider(
         &self,
         session: &ProviderSession,
-    ) -> BoxFuture<'_, ProviderResult<Box<dyn Provider>>> {
+    ) -> BoxFuture<'_, ProviderResult<UnboundProvider>> {
         // `_binding` is intentionally unused: the AWS Cloud Control
         // factory does not cache instances, so each call already
         // produces an independent `AwsccProvider`. The host uses the
@@ -238,7 +238,7 @@ impl ProviderFactory for AwsccProviderFactory {
         let diagnostics = carina_plugin_sdk::ProviderDiagnostics::guest();
         Box::pin(async move {
             let provider = AwsccProvider::new_with_config(&region, &cfg, diagnostics, source).await;
-            Ok(Box::new(provider) as Box<dyn Provider>)
+            Ok(UnboundProvider::new(Box::new(provider)))
         })
     }
 

@@ -491,7 +491,7 @@ async fn exhausted_read_back_is_retried_by_next_apply() {
     bindings.set(
         "role",
         HashMap::from([("arn".into(), arn)]),
-        BindingValueSource::Local,
+        BindingValueSource::Managed,
     );
     let next = execute(
         &provider,

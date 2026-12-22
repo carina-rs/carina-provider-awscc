@@ -8,7 +8,7 @@ use carina_core::parser::{
     LoadedProviderContext, ProviderContext, RelativeBindingName, parse_file,
 };
 use carina_core::provider::{ProviderFactory, provider_custom_types_from_factories};
-use carina_core::resolver::resolve_ref_value_with_config;
+use carina_core::resolver::resolve_required_ref_value;
 use carina_core::resource::{AuthoredConcreteValue, AuthoredResource, AuthoredValue};
 use carina_core::schema::{
     RawShape, SchemaKind, StringIdentityParts, StringMemberParts, TypeAssignability,
@@ -655,7 +655,7 @@ fn deferred_interpolated_role_names_validate_constraints_after_resolution() {
                 wait_aliases: &[],
             });
             let resolved = with_session_for_test(&context, |session| {
-                resolve_ref_value_with_config(&authored, &bindings, session)
+                resolve_required_ref_value(&authored, &bindings, session)
             })
             .unwrap();
             carina_core::assert_differ_eq!(resolved, string(&format!("{value}{suffix}")));
