@@ -337,14 +337,13 @@ async fn native_provider_drives_create_and_delete_to_completion() {
             Box::new(carina_provider_awscc::AwsccNormalizer),
             &schemas,
         );
-        let (create, _cancellation) = carina_core::executor::dispatch_create_for_writeback(
+        let created = carina_core::test_utils::prepared_write::dispatch_create(
             &boundary,
             carina_core::replacement::create_permit_for_test(request),
-        );
-        let created = create
-            .await
-            .expect("native create should drive pending steps")
-            .state;
+        )
+        .await
+        .expect("native create should drive pending steps")
+        .state;
         assert_eq!(created.identifier.as_deref(), Some(REPOSITORY_NAME));
         assert_eq!(cloudcontrol.calls("CreateResource"), 1);
         assert_eq!(cloudcontrol.calls("GetResourceRequestStatus"), 1);
