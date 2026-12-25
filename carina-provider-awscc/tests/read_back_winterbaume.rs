@@ -382,7 +382,7 @@ async fn execute(
     ))
     .await
     {
-        ExecutionOutcome::Completed(result) => result,
+        ExecutionOutcome::Completed(result) => carina_core::test_utils::execution_result(result),
         ExecutionOutcome::Cancelled(_) => panic!("test did not cancel"),
     }
 }
