@@ -663,10 +663,10 @@ echo "PASS: build paths and arguments, cached builds, worktree HEAD validation, 
     CARINA_PREVIOUS_PROVIDER_WASM="$PREBUILT_WASM"
     prepare >/dev/null
     expected_trust="operator=github:$PREBUILT_WASM=aws"
-    expected_credentials="github.com/operator/credentials,file://$CANDIDATE_WASM"
+    expected_credentials="github.com/operator/credentials,file://$CANDIDATE_WASM,file://$PREBUILT_WASM"
     expected_egress="github.com/operator/provider,file://$CANDIDATE_WASM,file://$PREBUILT_WASM"
     assert_equal "previous provider trust" "$expected_trust" "$CARINA_TRUST_LOCAL_PROVIDER"
-    assert_equal "current provider credentials" "$expected_credentials" "$CARINA_ACCEPT_CREDENTIALS"
+    assert_equal "current and previous provider credentials" "$expected_credentials" "$CARINA_ACCEPT_CREDENTIALS"
     assert_equal "exported credential consent" "$expected_credentials" "$(bash -c 'echo "$CARINA_ACCEPT_CREDENTIALS"')"
     assert_equal "previous provider egress" "$expected_egress" "$CARINA_ACCEPT_EGRESS"
     export_local_provider_trust
@@ -810,9 +810,9 @@ grep -Fx "  version = \"$version\"" main.crn >/dev/null || exit 83
 if [ "$release" = previous ]; then
     [[ "$CARINA_TRUST_LOCAL_PROVIDER" == *"$wasm=aws"* ]] || exit 84
 else
-    [[ "$CARINA_ACCEPT_CREDENTIALS" == *"file://$wasm"* ]] || exit 84
     [[ "$CARINA_TRUST_LOCAL_PROVIDER" != *"$wasm=aws"* ]] || exit 84
 fi
+[[ "$CARINA_ACCEPT_CREDENTIALS" == *"file://$wasm"* ]] || exit 84
 [[ "$CARINA_ACCEPT_EGRESS" == *"file://$wasm"* ]] || exit 85
 echo "$release:$*" >> "$RUNNER_LOG"
 case "$1" in
