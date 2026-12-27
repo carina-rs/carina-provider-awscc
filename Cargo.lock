@@ -1025,7 +1025,7 @@ dependencies = [
 [[package]]
 name = "carina-aws-types"
 version = "0.4.0"
-source = "git+https://github.com/carina-rs/carina-provider-aws?rev=e5d133267bc5b297970274a3e6ce122b0a67dd75#e5d133267bc5b297970274a3e6ce122b0a67dd75"
+source = "git+https://github.com/carina-rs/carina-provider-aws?rev=bf095ceda394e6bef42eefa4739c1db1cde4da6a#bf095ceda394e6bef42eefa4739c1db1cde4da6a"
 dependencies = [
  "aws-config",
  "aws-credential-types",
@@ -1090,7 +1090,7 @@ dependencies = [
 [[package]]
 name = "carina-docgen"
 version = "0.18.0"
-source = "git+https://github.com/carina-rs/carina-provider-aws?rev=e5d133267bc5b297970274a3e6ce122b0a67dd75#e5d133267bc5b297970274a3e6ce122b0a67dd75"
+source = "git+https://github.com/carina-rs/carina-provider-aws?rev=bf095ceda394e6bef42eefa4739c1db1cde4da6a#bf095ceda394e6bef42eefa4739c1db1cde4da6a"
 dependencies = [
  "anyhow",
  "carina-core",

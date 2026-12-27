@@ -51,15 +51,17 @@ use super::read_back::{
 use super::tags::wire_tags_are_empty;
 use super::update::{UpdatePatchPlan, build_update_patches};
 use super::{
-    AwsccProvider, CcCreateOperation, CcCreateToken, CcDeleteToken, CcRequestPhase, CcUpdateToken,
-    InFlightCreateRequest, NotIssuedCreate, NotIssuedRequest, UnconfirmedCreate, get_schema_config,
+    AwsccProvider, CcCreateOperation, CcCreateToken, CcDeleteToken, CcLoadedCreateOperation,
+    CcRequestPhase, CcUpdateToken, InFlightCreateRequest, NotIssuedRequest, UnconfirmedCreate,
+    get_schema_config,
 };
 use crate::provider::cloudcontrol::{
-    CcCreatePending, CcCreateSend, CcCreateStatus, InFlightCreate, NotAppliedCreate, WaitOutcome,
+    CcCreatePending, CcCreateSend, CcCreateStatus, FreshCreate, InFlightCreate, NotAppliedCreate,
+    UnsentCreate, WaitOutcome,
 };
 use crate::provider::special_cases::internet_gateway_detach_patch;
 use crate::schemas::config::AwsccSchemaConfig;
-use carina_aws_types::Transience;
+use carina_aws_types::{Transience, unix_timestamp_now};
 
 pub type CcUpdateStep = OperationStep<UpdateOutcome, ProviderError, CcUpdateToken>;
 pub type CcDeleteStep = OperationStep<(), ProviderError, CcDeleteToken>;
@@ -261,14 +263,14 @@ pub trait CcResumeAttempt {
 /// A decoded saved create. Read-back always retains its issued identifier.
 #[doc(hidden)]
 pub enum CcCreateResume<U, I> {
-    Unissued(U, CcCreateOperation),
+    Unissued(U, CcLoadedCreateOperation),
     Issued(I, CcCreateToken),
 }
 
 impl<U: CcResumeAttempt> CcCreateResume<U, U::Resumed> {
     fn preserve(self, error: ProviderError) -> U::Verdict {
         match self {
-            Self::Unissued(attempt, operation) => attempt.preserve(operation, error),
+            Self::Unissued(attempt, operation) => attempt.preserve(operation.into(), error),
             Self::Issued(resumed, token) => resumed.preserve(token, error),
         }
     }
@@ -962,7 +964,7 @@ impl AwsccProvider {
         resource: &Resource<impl Sized, NoPlaceholder, AbsoluteBindingAddress, impl Sized>,
         attempt: A,
     ) -> Result<A::Step, A::Verdict> {
-        let token = NotIssuedCreate::start();
+        let token = UnsentCreate::start();
         if let Err(error) = self.ensure_initialized(&resource.id) {
             return Err(attempt.not_created(token.into_not_applied(error)));
         }
@@ -1027,38 +1029,26 @@ impl AwsccProvider {
         }
     }
 
-    async fn resend_not_issued_create_step<U: CcResumeAttempt>(
+    fn prepare_unconfirmed_create<'a>(
         &self,
         resource: &Resource<impl Sized, NoPlaceholder, AbsoluteBindingAddress, impl Sized>,
         config: &AwsccSchemaConfig,
-        token: NotIssuedCreate,
-        attempt: U,
-    ) -> Result<U::Step, U::Verdict> {
-        let desired_state = match self.create_desired_state(resource, config) {
-            Ok(desired_state) => desired_state,
-            Err(error) => return Err(attempt.not_created(token.into_not_applied(error))),
-        };
-        let pending = match self
-            .send_not_issued_create(
-                config.aws_type_name,
-                desired_state,
-                config.schema.as_schema().operation_config(),
-                token,
-            )
-            .await
-        {
-            Ok(CcCreateSend::Pending(pending)) => pending,
-            Ok(CcCreateSend::Preserve { token, error }) => {
-                return Err(attempt.preserve(
-                    token.into(),
-                    error.into_error().for_resource(resource.id.clone()),
-                ));
-            }
-            Err(failure) => {
-                return Err(attempt.not_created(failure.for_resource(resource.id.clone())));
-            }
-        };
-        self.finish_initial_pending(&resource.id, attempt.resend(), pending)
+        token: &'a UnconfirmedCreate,
+    ) -> ProviderResult<(serde_json::Value, FreshCreate<'a>)> {
+        let desired_state = self.create_desired_state(resource, config)?;
+        let now_unix_secs = unix_timestamp_now()?;
+        let token = token.check_resend(now_unix_secs).ok_or_else(|| {
+            ProviderError::api_error(concat!(
+                "the create's outcome is unknown, and it is no longer safe to send it again: ",
+                "Cloud Control accepts a client token as the same request for only 36 hours, ",
+                "and this request may be older. Later applies will not resume it. ",
+                "Check whether the resource exists, replace its definition with a `removed` ",
+                "block and apply, then restore the definition, adding an `import` block if ",
+                "the resource exists"
+            ))
+            .for_resource(resource.id.clone())
+        })?;
+        Ok((desired_state, token))
     }
 
     async fn resend_unconfirmed_create_step<U: CcResumeAttempt>(
@@ -1068,13 +1058,13 @@ impl AwsccProvider {
         token: UnconfirmedCreate,
         attempt: U,
     ) -> Result<U::Step, U::Verdict> {
-        let pending = match self.create_desired_state(resource, config) {
-            Ok(desired_state) => {
+        let pending = match self.prepare_unconfirmed_create(resource, config, &token) {
+            Ok((desired_state, fresh_token)) => {
                 self.send_unconfirmed_create(
                     config.aws_type_name,
                     desired_state,
                     config.schema.as_schema().operation_config(),
-                    &token,
+                    fresh_token,
                 )
                 .await
             }
@@ -1164,7 +1154,7 @@ impl AwsccProvider {
                         config.aws_type_name,
                         desired_state,
                         config.schema.as_schema().operation_config(),
-                        token,
+                        UnsentCreate::for_poll(token, &attempt),
                     )
                     .await
                 {
@@ -1186,8 +1176,10 @@ impl AwsccProvider {
                 )
             }
             CcCreateOperation::Unconfirmed(token) => {
-                let desired_state = match self.create_desired_state(resource, config) {
-                    Ok(desired_state) => desired_state,
+                let (desired_state, fresh_token) = match self
+                    .prepare_unconfirmed_create(resource, config, &token)
+                {
+                    Ok(prepared) => prepared,
                     Err(error) => {
                         let error = error.for_resource(resource.id.clone());
                         return Err(match poll {
@@ -1203,7 +1195,7 @@ impl AwsccProvider {
                         config.aws_type_name,
                         desired_state,
                         config.schema.as_schema().operation_config(),
-                        &token,
+                        fresh_token,
                     )
                     .await
                 {
@@ -1715,22 +1707,21 @@ impl AwsccProvider {
             CcCreateResume::Unissued(attempt, operation) => {
                 (operation, CcOperationResume::Unissued(attempt))
             }
+            CcCreateResume::Issued(
+                resumed,
+                CcCreateToken::Operation(CcCreateOperation::NotIssued(_)),
+            ) => {
+                return Err(resumed.no_resource(
+                    ProviderError::internal("An issued create cannot carry a not-issued token")
+                        .for_resource(resource.id.clone()),
+                ));
+            }
             CcCreateResume::Issued(resumed, CcCreateToken::Operation(operation)) => {
-                (operation, CcOperationResume::Issued(resumed))
+                (operation.into(), CcOperationResume::Issued(resumed))
             }
         };
         match token {
-            CcCreateOperation::NotIssued(token) => match resume {
-                CcOperationResume::Unissued(attempt) => {
-                    self.resend_not_issued_create_step(resource, config, token, attempt)
-                        .await
-                }
-                CcOperationResume::Issued(resumed) => Err(resumed.no_resource(
-                    ProviderError::internal("An issued create cannot carry a not-issued token")
-                        .for_resource(resource.id.clone()),
-                )),
-            },
-            CcCreateOperation::Unconfirmed(token) => match resume {
+            CcLoadedCreateOperation::Unconfirmed(token) => match resume {
                 CcOperationResume::Unissued(attempt) => {
                     self.resend_unconfirmed_create_step(resource, config, token, attempt)
                         .await
@@ -1741,7 +1732,7 @@ impl AwsccProvider {
                     resumed.pending(token, poll_after_secs)
                 }
             },
-            CcCreateOperation::InFlight(token) => {
+            CcLoadedCreateOperation::InFlight(token) => {
                 // The persisted identifier does not prove completion. Always
                 // ask CloudControl about its accepted request before any read.
                 let status = self.cc_create_request_status(token).await;
@@ -2058,7 +2049,7 @@ impl AwsccProvider {
                 };
                 let resume = match resume {
                     Resume::Unissued(attempt) => match token.into_operation() {
-                        Ok(operation) => CcCreateResume::Unissued(attempt, operation),
+                        Ok(operation) => CcCreateResume::Unissued(attempt, operation.into()),
                         Err(_) => {
                             return OperationStep::Verdict(
                                 attempt.not_created(
@@ -2089,7 +2080,9 @@ impl AwsccProvider {
                     NativeResumePending::Resume { resume, token } => {
                         let resume = match *resume {
                             Resume::Unissued(attempt) => match token.into_operation() {
-                                Ok(operation) => CcCreateResume::Unissued(attempt, operation),
+                                Ok(operation) => {
+                                    CcCreateResume::Unissued(attempt, operation.into())
+                                }
                                 Err(_) => {
                                     return OperationStep::Verdict(
                                         attempt.not_created(

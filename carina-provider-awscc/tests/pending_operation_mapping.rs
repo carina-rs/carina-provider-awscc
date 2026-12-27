@@ -14,6 +14,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aws_smithy_runtime_api::client::{
     http::{
@@ -98,6 +99,7 @@ struct ScriptedCloudControl {
     calls: Mutex<HashMap<String, usize>>,
     bodies: Mutex<HashMap<String, Vec<String>>>,
     actions: Mutex<Vec<String>>,
+    call_recorded: tokio::sync::Notify,
 }
 
 impl ScriptedCloudControl {
@@ -112,6 +114,7 @@ impl ScriptedCloudControl {
             calls: Mutex::new(HashMap::new()),
             bodies: Mutex::new(HashMap::new()),
             actions: Mutex::new(Vec::new()),
+            call_recorded: tokio::sync::Notify::new(),
         }
     }
 
@@ -193,6 +196,7 @@ impl MockService for ScriptedCloudControl {
             .or_default()
             .push(String::from_utf8_lossy(&request.body).into_owned());
         let response = self.next_reply(&action).into_response();
+        self.call_recorded.notify_one();
         Box::pin(async move { response })
     }
 }
@@ -1827,6 +1831,294 @@ async fn accepted_create_without_request_token_becomes_unconfirmed_and_resends_s
     }
 }
 
+fn unix_time_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("test clock must be after the Unix epoch")
+        .as_secs()
+}
+
+fn unconfirmed_create_token_json(client_token_created_at_unix_secs: Option<u64>) -> JsonValue {
+    let mut token = json!({
+        "phase": "unconfirmed",
+        "attempt": 2,
+        "resends": 7,
+        "client_token": TEST_CLIENT_TOKEN,
+        "poll_after_secs": 11,
+    });
+    if let Some(client_token_created_at_unix_secs) = client_token_created_at_unix_secs {
+        token["client_token_created_at_unix_secs"] = json!(client_token_created_at_unix_secs);
+    }
+    token
+}
+
+fn unconfirmed_create_times_outside_resend_window() -> [(&'static str, Option<u64>); 4] {
+    let now = unix_time_secs();
+    [
+        ("37 hours old", Some(now - 37 * 60 * 60)),
+        (
+            "at the 35 hour 45 minute limit",
+            Some(now - (35 * 60 + 45) * 60),
+        ),
+        ("one hour in the future", Some(now + 60 * 60)),
+        ("missing creation time", None),
+    ]
+}
+
+#[tokio::test]
+async fn resume_preserves_unconfirmed_creates_outside_resend_window_without_sending() {
+    for (label, client_token_created_at_unix_secs) in
+        unconfirmed_create_times_outside_resend_window()
+    {
+        let (provider, service) =
+            provider_with_script([("CreateResource", vec![invalid_request()])]).await;
+        let original = unconfirmed_create_token_json(client_token_created_at_unix_secs);
+        let token = create_token(original.clone());
+        let request = resume_request_for_token(vpc_resource(), &token).await;
+
+        let result = provider.resume_create(request).await;
+        assert_eq!(service.calls("CreateResource"), 0, "{label}");
+        let failure = result.expect_err("an unsafe resend must preserve the pending create");
+        let ResumeFailureKind::InFlight { pending, error } = failure.into_kind() else {
+            panic!("{label}: an unsafe resend must remain in flight");
+        };
+        let preserved: JsonValue = serde_json::from_str(pending.token().expose_for_provider_call())
+            .expect("preserved create continuation must be valid JSON");
+        assert_eq!(preserved, original, "{label}");
+        assert_eq!(pending.identifier(), None, "{label}");
+        let message = error.into_host_for_test().to_string();
+        assert!(
+            message.contains("Later applies will not resume it"),
+            "{label}: {message}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn poll_preserves_unconfirmed_creates_and_issued_identifiers_outside_resend_window() {
+    for (label, client_token_created_at_unix_secs) in
+        unconfirmed_create_times_outside_resend_window()
+    {
+        for expected_identifier in [None, Some(vpc_identifier())] {
+            let (provider, service) = provider_with_script([(
+                "CreateResource",
+                vec![mutation_reply_without_request_token(None)],
+            )])
+            .await;
+            let resource = common::normalize_resource(vpc_resource()).await;
+            let original = unconfirmed_create_token_json(client_token_created_at_unix_secs);
+            let token = create_token(original.clone());
+            let poll = match &expected_identifier {
+                Some(identifier) => CcCreatePoll::Issued(
+                    TestIssuedCreate {
+                        identifier: identifier.clone(),
+                    },
+                    token,
+                ),
+                None => CcCreatePoll::Unissued(TestCreateAttempt, token.into_operation().unwrap()),
+            };
+
+            let result = provider
+                .poll_create_step(
+                    resource.as_resource(),
+                    poll,
+                    PollRequest {
+                        finality: PollFinality::Continue,
+                    },
+                )
+                .await;
+            assert_eq!(
+                service.calls("CreateResource"),
+                0,
+                "{label}, identifier {expected_identifier:?}"
+            );
+            assert!(
+                service.actions().is_empty(),
+                "{label}, identifier {expected_identifier:?}: no AWS requests may be sent"
+            );
+            let failure = result.expect_err("an unsafe resend must preserve the pending create");
+            let TestCreateVerdict::InFlight {
+                token: preserved,
+                identifier,
+                error,
+            } = failure
+            else {
+                panic!("{label}: an unsafe resend must use the preserving verdict: {failure:?}");
+            };
+            assert_eq!(
+                serde_json::to_value(preserved).expect("serialize preserved create continuation"),
+                original,
+                "{label}"
+            );
+            assert_eq!(identifier, expected_identifier, "{label}");
+            let message = error.into_host_for_test().to_string();
+            assert!(
+                message.contains("Later applies will not resume it"),
+                "{label}: {message}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn resume_at_thirty_five_hours_keeps_client_token_and_creation_time() {
+    let (provider, service) = provider_with_script([(
+        "CreateResource",
+        vec![mutation_reply_without_request_token(None)],
+    )])
+    .await;
+    let resource = common::normalize_resource(vpc_resource()).await;
+    let original = unconfirmed_create_token_json(Some(unix_time_secs() - 35 * 60 * 60));
+    let token = create_token(original.clone());
+
+    let step = provider
+        .resume_create_step::<TestCreateAttempt>(
+            resource.as_resource(),
+            CcCreateResume::Unissued(TestCreateAttempt, token.into_operation().unwrap().into()),
+            PollRequest {
+                finality: PollFinality::Continue,
+            },
+        )
+        .await
+        .expect("a 35-hour-old create must still allow a same-token resend");
+    let (token, poll_after_secs) = expect_create_pending(step);
+    let mut expected = original.clone();
+    expected["resends"] = json!(original["resends"].as_u64().expect("original resend count") + 1);
+    expected["poll_after_secs"] = json!(poll_after_secs);
+    assert_eq!(
+        serde_json::to_value(token).expect("serialize resent create continuation"),
+        expected
+    );
+    assert_eq!(service.calls("CreateResource"), 1);
+    assert_eq!(
+        request_client_tokens(&service, "CreateResource"),
+        [TEST_CLIENT_TOKEN]
+    );
+}
+
+#[tokio::test]
+async fn poll_at_thirty_five_hours_keeps_client_token_and_creation_time() {
+    for expected_identifier in [None, Some(vpc_identifier())] {
+        let (provider, service) = provider_with_script([(
+            "CreateResource",
+            vec![mutation_reply_without_request_token(None)],
+        )])
+        .await;
+        let resource = common::normalize_resource(vpc_resource()).await;
+        let original = unconfirmed_create_token_json(Some(unix_time_secs() - 35 * 60 * 60));
+        let token = create_token(original.clone());
+        let poll = match &expected_identifier {
+            Some(identifier) => CcCreatePoll::Issued(
+                TestIssuedCreate {
+                    identifier: identifier.clone(),
+                },
+                token,
+            ),
+            None => CcCreatePoll::Unissued(TestCreateAttempt, token.into_operation().unwrap()),
+        };
+
+        let step = provider
+            .poll_create_step(
+                resource.as_resource(),
+                poll,
+                PollRequest {
+                    finality: PollFinality::Continue,
+                },
+            )
+            .await
+            .expect("a 35-hour-old create must still allow a same-token resend");
+        let TestCreateStep::Pending {
+            token,
+            poll_after_secs,
+            issued,
+        } = step
+        else {
+            panic!("a resend without a request token must remain pending: {step:?}");
+        };
+        assert_eq!(issued, expected_identifier);
+        let mut expected = original.clone();
+        expected["resends"] =
+            json!(original["resends"].as_u64().expect("original resend count") + 1);
+        expected["poll_after_secs"] = json!(poll_after_secs);
+        assert_eq!(
+            serde_json::to_value(token).expect("serialize resent create continuation"),
+            expected
+        );
+        assert_eq!(service.calls("CreateResource"), 1);
+        assert_eq!(
+            request_client_tokens(&service, "CreateResource"),
+            [TEST_CLIENT_TOKEN]
+        );
+    }
+}
+
+#[tokio::test]
+async fn initial_unconfirmed_create_records_creation_time_within_call_interval() {
+    let (provider, service) = provider_with_script([(
+        "CreateResource",
+        vec![mutation_reply_without_request_token(None)],
+    )])
+    .await;
+    let resource = common::normalize_resource(vpc_resource()).await;
+
+    let before = unix_time_secs();
+    let result = provider
+        .create_step(resource.as_resource(), TestCreateAttempt)
+        .await;
+    let after = unix_time_secs();
+    let (token, _) = expect_create_pending(
+        result.expect("an initial create without a request token must remain pending"),
+    );
+    let encoded = serde_json::to_value(token).expect("serialize initial create continuation");
+    assert_eq!(encoded["phase"], "unconfirmed");
+    let client_token_created_at_unix_secs = encoded["client_token_created_at_unix_secs"]
+        .as_u64()
+        .expect("an unconfirmed create must record its client token creation time as an integer");
+    assert!(
+        (before..=after).contains(&client_token_created_at_unix_secs),
+        "creation time {client_token_created_at_unix_secs} must be between {before} and {after}"
+    );
+    assert_eq!(service.calls("CreateResource"), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn throttled_initial_create_and_poll_retry_keep_client_token_creation_time() {
+    let (provider, service) = provider_with_script([("CreateResource", vec![throttled()])]).await;
+    let resource = common::normalize_resource(vpc_resource()).await;
+
+    let before = unix_time_secs();
+    let (token, _) = expect_create_pending(
+        provider
+            .create_step(resource.as_resource(), TestCreateAttempt)
+            .await
+            .expect("a throttled initial create must remain pending"),
+    );
+    let after = unix_time_secs();
+    let initial = serde_json::to_value(&token).unwrap();
+    assert_eq!(initial["phase"], "not_issued");
+    let creation_time = initial["client_token_created_at_unix_secs"]
+        .as_u64()
+        .expect("a throttled create must record its client token creation time");
+    assert!((before..=after).contains(&creation_time));
+
+    let (token, _) = expect_create_pending(
+        poll_test_create(&provider, resource.as_resource(), token)
+            .await
+            .expect("a throttled poll retry must remain pending"),
+    );
+    let retried = serde_json::to_value(token).unwrap();
+    assert_eq!(retried["phase"], "not_issued");
+    assert_eq!(
+        retried["attempt"],
+        json!(initial["attempt"].as_u64().unwrap() + 1)
+    );
+    assert_eq!(retried["client_token"], initial["client_token"]);
+    assert_eq!(retried["client_token_created_at_unix_secs"], creation_time);
+    let client_tokens = request_client_tokens(&service, "CreateResource");
+    assert!(client_tokens.len() >= 2);
+    assert!(client_tokens.iter().all(|token| token == &client_tokens[0]));
+}
+
 #[tokio::test]
 async fn unconfirmed_create_without_request_token_uses_resend_backoff() {
     let (provider, service) = provider_with_script([(
@@ -1927,6 +2219,7 @@ async fn unconfirmed_create_rejection_from_poll_preserves_in_flight_token() {
         "attempt": 2,
         "resends": 7,
         "client_token": TEST_CLIENT_TOKEN,
+        "client_token_created_at_unix_secs": unix_time_secs(),
     }))
     .expect("deserialize unconfirmed create continuation");
     let pending = pending_create_for_token(resource.as_resource(), &token);
@@ -1977,6 +2270,7 @@ async fn unissued_poll_unconfirmed_rejection_is_in_flight_with_same_token() {
         "attempt": 2,
         "resends": 7,
         "client_token": TEST_CLIENT_TOKEN,
+        "client_token_created_at_unix_secs": unix_time_secs(),
     }));
 
     let failure = provider
@@ -2022,6 +2316,7 @@ async fn unconfirmed_create_rejection_from_resume_preserves_in_flight_token() {
         "attempt": 2,
         "resends": 7,
         "client_token": TEST_CLIENT_TOKEN,
+        "client_token_created_at_unix_secs": unix_time_secs(),
     }))
     .expect("deserialize unconfirmed create continuation");
     let request = resume_request_for_token(resource, &token).await;
@@ -2157,6 +2452,7 @@ async fn unconfirmed_create_pre_send_failure_from_resume_preserves_pending_token
     let token = create_token(json!({
         "phase": "unconfirmed", "attempt": 2, "resends": 7,
         "client_token": TEST_CLIENT_TOKEN,
+        "client_token_created_at_unix_secs": unix_time_secs(),
     }));
     let request = resume_request_for_token(resource, &token).await;
     let failure = tokio::time::timeout(
@@ -2324,11 +2620,13 @@ async fn issued_poll_unconfirmed_client_token_conflict_retries_with_same_token()
     let (provider, service) =
         provider_with_script([("CreateResource", vec![client_token_conflict()])]).await;
     let resource = common::normalize_resource(vpc_resource()).await;
+    let client_token_created_at_unix_secs = unix_time_secs() - 60;
     let token = create_token(json!({
         "phase": "unconfirmed",
         "attempt": 2,
         "resends": 7,
         "client_token": TEST_CLIENT_TOKEN,
+        "client_token_created_at_unix_secs": client_token_created_at_unix_secs,
     }));
     let issued_identifier = vpc_identifier();
 
@@ -2361,6 +2659,10 @@ async fn issued_poll_unconfirmed_client_token_conflict_retries_with_same_token()
     assert_eq!(encoded["attempt"], 2);
     assert_eq!(encoded["resends"], 8);
     assert_eq!(encoded["client_token"], TEST_CLIENT_TOKEN);
+    assert_eq!(
+        encoded["client_token_created_at_unix_secs"],
+        client_token_created_at_unix_secs
+    );
     assert_eq!(poll_after_secs, 120);
     assert_eq!(issued, Some(issued_identifier));
     assert_eq!(
@@ -2382,6 +2684,7 @@ async fn issued_poll_unconfirmed_non_retryable_rejection_records_w1_observation(
         "attempt": 2,
         "resends": 7,
         "client_token": TEST_CLIENT_TOKEN,
+        "client_token_created_at_unix_secs": unix_time_secs(),
     }));
     let issued_identifier = vpc_identifier();
 
@@ -2470,10 +2773,14 @@ async fn resume_initialization_error_preserves_unissued_and_issued_continuations
         let ResumeFailureKind::InFlight { pending, error } = failure.into_kind() else {
             panic!("{label} resume initialization failure must remain in flight");
         };
-        assert_eq!(
-            pending.token().expose_for_provider_call(),
-            serde_json::to_string(&token).expect("serialize expected preserved token")
-        );
+        let mut expected = serde_json::to_value(&token).unwrap();
+        if expected_identifier.is_none() {
+            expected["phase"] = json!("unconfirmed");
+            expected["resends"] = json!(1);
+        }
+        let preserved: JsonValue =
+            serde_json::from_str(pending.token().expose_for_provider_call()).unwrap();
+        assert_eq!(preserved, expected);
         assert_eq!(pending.identifier(), expected_identifier.as_ref());
         assert_eq!(error.variant_name(), "invalid_input");
         assert_eq!(
@@ -2545,9 +2852,10 @@ async fn resume_unknown_resource_type_preserves_unissued_and_issued_witnesses() 
                 },
                 token.clone(),
             ),
-            None => {
-                CcCreateResume::Unissued(TestCreateAttempt, token.clone().into_operation().unwrap())
-            }
+            None => CcCreateResume::Unissued(
+                TestCreateAttempt,
+                token.clone().into_operation().unwrap().into(),
+            ),
         };
         let failure = match provider
             .resume_create_step(
@@ -2572,7 +2880,12 @@ async fn resume_unknown_resource_type_preserves_unissued_and_issued_witnesses() 
         else {
             panic!("{label} unknown-type resume must use the preserving verdict");
         };
-        assert_eq!(preserved, token);
+        let mut expected = serde_json::to_value(&token).unwrap();
+        if expected_identifier.is_none() {
+            expected["phase"] = json!("unconfirmed");
+            expected["resends"] = json!(1);
+        }
+        assert_eq!(serde_json::to_value(preserved).unwrap(), expected);
         assert_eq!(identifier, expected_identifier);
         assert_eq!(error.variant_name(), "internal");
         assert_eq!(
@@ -3106,7 +3419,7 @@ async fn resume_status_sdk_error_without_identifier_stays_in_flight_with_backoff
             resource.as_resource(),
             CcCreateResume::<TestCreateAttempt, TestIssuedCreate>::Unissued(
                 TestCreateAttempt,
-                (token.clone()).into_operation().unwrap(),
+                (token.clone()).into_operation().unwrap().into(),
             ),
             carina_provider_protocol::PollRequest {
                 finality: carina_provider_protocol::PollFinality::Continue,
@@ -3156,9 +3469,11 @@ async fn resume_not_issued_uses_resend_attempt() {
                     "phase": "not_issued",
                     "attempt": 1,
                     "client_token": TEST_CLIENT_TOKEN,
+                    "client_token_created_at_unix_secs": unix_time_secs(),
                 })))
                 .into_operation()
-                .unwrap(),
+                .unwrap()
+                .into(),
             ),
             carina_provider_protocol::PollRequest {
                 finality: carina_provider_protocol::PollFinality::Continue,
@@ -3440,7 +3755,7 @@ async fn resume_not_issued_reuses_original_create_client_token() {
             resource.as_resource(),
             CcCreateResume::<TestCreateAttempt, TestIssuedCreate>::Unissued(
                 TestCreateAttempt,
-                (token).into_operation().unwrap(),
+                (token).into_operation().unwrap().into(),
             ),
             carina_provider_protocol::PollRequest {
                 finality: carina_provider_protocol::PollFinality::Continue,
@@ -3464,6 +3779,266 @@ async fn resume_not_issued_reuses_original_create_client_token() {
         .expect("a cross-run resend must include a ClientToken");
     assert!(common::is_uuidish(first_client_token));
     assert_eq!(resumed_client_token, first_client_token);
+}
+
+async fn stored_not_issued_create_after_interrupted_resume() -> String {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let (provider, _) = provider_with_script([("CreateResource", vec![throttled()])]).await;
+        let resource = common::normalize_resource(vpc_resource()).await;
+        let (token, _) = expect_create_pending(
+            provider
+                .create_step(resource.as_resource(), TestCreateAttempt)
+                .await
+                .expect("a throttled create must return a pending row"),
+        );
+        // Serialize before resume: the host keeps the row it loaded.
+        // This helper models that row without testing the host.
+        let stored_row = serde_json::to_string(&token).expect("serialize stored create row");
+        drop(provider);
+
+        let (provider, service) = provider_with_script([
+            (
+                "CreateResource",
+                vec![mutation_reply_without_identifier(
+                    "accepted-before-interruption",
+                )],
+            ),
+            (
+                "GetResourceRequestStatus",
+                vec![status_reply("IN_PROGRESS", None, None)],
+            ),
+        ])
+        .await;
+        let loaded = serde_json::from_str(&stored_row).expect("load stored create row");
+        let request = resume_request_for_token(vpc_resource(), &loaded).await;
+        tokio::select! {
+            _ = provider.resume_create(request) => {
+                panic!("an in-progress create must not finish before cancellation");
+            }
+            _ = service.call_recorded.notified() => {}
+        }
+
+        let stored: JsonValue =
+            serde_json::from_str(&stored_row).expect("deserialize stored create row");
+        assert_eq!(stored["phase"], "not_issued");
+        assert_eq!(service.calls("CreateResource"), 1);
+        assert_eq!(
+            request_client_tokens(&service, "CreateResource"),
+            [stored["client_token"]
+                .as_str()
+                .expect("stored client token")]
+        );
+        stored_row
+    })
+    .await
+    .expect("interrupting an accepted resume must finish within the setup deadline")
+}
+
+#[tokio::test(start_paused = true)]
+async fn resume_does_not_resend_a_stored_not_issued_create_after_the_client_token_window() {
+    let mut stored: JsonValue =
+        serde_json::from_str(&stored_not_issued_create_after_interrupted_resume().await)
+            .expect("read stored create row");
+    stored["client_token_created_at_unix_secs"] = json!(unix_time_secs() - 37 * 60 * 60);
+    let (provider, service) =
+        provider_with_script([("CreateResource", vec![invalid_request()])]).await;
+    let token = create_token(stored.clone());
+    let request = resume_request_for_token(vpc_resource(), &token).await;
+
+    let result = tokio::time::timeout(Duration::from_secs(5), provider.resume_create(request))
+        .await
+        .expect("an expired client token must be rejected promptly");
+    assert_eq!(service.calls("CreateResource"), 0);
+    let failure = result.expect_err("an expired stored create must remain in flight");
+    let ResumeFailureKind::InFlight { pending, error } = failure.into_kind() else {
+        panic!("an expired stored create must preserve its row");
+    };
+    let preserved: JsonValue = serde_json::from_str(pending.token().expose_for_provider_call())
+        .expect("read preserved create row");
+    let mut expected = stored;
+    expected["phase"] = json!("unconfirmed");
+    expected["resends"] = json!(1);
+    assert_eq!(preserved, expected);
+    assert!(
+        error
+            .into_host_for_test()
+            .to_string()
+            .contains("Later applies will not resume it")
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn resume_without_creation_time_does_not_resend_a_stored_not_issued_create() {
+    let mut stored: JsonValue =
+        serde_json::from_str(&stored_not_issued_create_after_interrupted_resume().await)
+            .expect("read stored create row");
+    stored
+        .as_object_mut()
+        .expect("stored create row must be an object")
+        .remove("client_token_created_at_unix_secs");
+    let (provider, service) =
+        provider_with_script([("CreateResource", vec![invalid_request()])]).await;
+    let token = create_token(stored.clone());
+    let request = resume_request_for_token(vpc_resource(), &token).await;
+
+    let result = tokio::time::timeout(Duration::from_secs(5), provider.resume_create(request))
+        .await
+        .expect("a client token without a creation time must be rejected promptly");
+    assert_eq!(service.calls("CreateResource"), 0);
+    let failure =
+        result.expect_err("a stored create without a creation time must remain in flight");
+    let ResumeFailureKind::InFlight { pending, error } = failure.into_kind() else {
+        panic!("a stored create without a creation time must preserve its row");
+    };
+    let preserved: JsonValue = serde_json::from_str(pending.token().expose_for_provider_call())
+        .expect("read preserved create row");
+    let mut expected = stored;
+    expected["phase"] = json!("unconfirmed");
+    expected["resends"] = json!(1);
+    assert_eq!(preserved, expected);
+    assert!(
+        error
+            .into_host_for_test()
+            .to_string()
+            .contains("Later applies will not resume it")
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn rejected_resume_of_a_stored_not_issued_create_keeps_the_row() {
+    let mut stored: JsonValue =
+        serde_json::from_str(&stored_not_issued_create_after_interrupted_resume().await)
+            .expect("read stored create row");
+    stored["client_token_created_at_unix_secs"] = json!(unix_time_secs());
+    let (provider, service) =
+        provider_with_script([("CreateResource", vec![invalid_request()])]).await;
+    let token = create_token(stored.clone());
+    let request = resume_request_for_token(vpc_resource(), &token).await;
+
+    let failure = tokio::time::timeout(Duration::from_secs(5), provider.resume_create(request))
+        .await
+        .expect("a rejected resume must finish promptly")
+        .expect_err("a rejected resume cannot disprove the earlier accepted create");
+    assert_eq!(service.calls("CreateResource"), 1);
+    let kind = failure.into_kind();
+    assert!(matches!(&kind, ResumeFailureKind::InFlight { .. }));
+    let ResumeFailureKind::InFlight { pending, .. } = kind else {
+        unreachable!("the resume failure must be in flight");
+    };
+    let preserved: JsonValue = serde_json::from_str(pending.token().expose_for_provider_call())
+        .expect("read preserved create row");
+    let mut expected = stored.clone();
+    expected["phase"] = json!("unconfirmed");
+    expected["resends"] = json!(1);
+    assert_eq!(preserved, expected);
+    assert_eq!(
+        request_client_tokens(&service, "CreateResource"),
+        [stored["client_token"]
+            .as_str()
+            .expect("stored client token")]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn rejected_resume_of_a_throttled_create_recovers_with_corrected_desired_state() {
+    let (provider, initial_service) =
+        provider_with_script([("CreateResource", vec![throttled()])]).await;
+    let resource = common::normalize_resource(vpc_resource()).await;
+    let (token, _) = expect_create_pending(
+        provider
+            .create_step(resource.as_resource(), TestCreateAttempt)
+            .await
+            .expect("an initial create rejected only by throttling must remain pending"),
+    );
+    let mut stored = serde_json::to_value(token).unwrap();
+    assert_eq!(stored["phase"], "not_issued");
+    let client_token = stored["client_token"].as_str().unwrap().to_owned();
+    assert!(
+        request_client_tokens(&initial_service, "CreateResource")
+            .iter()
+            .all(|token| token == &client_token)
+    );
+    drop(provider);
+
+    let corrected_cidr = "10.42.0.0/16";
+    let mut corrected_properties = vpc_properties();
+    corrected_properties["CidrBlock"] = json!(corrected_cidr);
+    let (provider, service) = provider_with_script([
+        (
+            "CreateResource",
+            vec![
+                invalid_request(),
+                mutation_reply("corrected-create", VPC_ID),
+            ],
+        ),
+        (
+            "GetResourceRequestStatus",
+            vec![status_reply("SUCCESS", Some(VPC_ID), None)],
+        ),
+        (
+            "GetResource",
+            vec![get_resource_reply(VPC_TYPE, VPC_ID, corrected_properties)],
+        ),
+    ])
+    .await;
+    let loaded = create_token(stored.clone());
+    let request = resume_request_for_token(vpc_resource(), &loaded).await;
+    let failure = provider
+        .resume_create(request)
+        .await
+        .expect_err("rejection of a loaded create must preserve its row");
+    let ResumeFailureKind::InFlight { pending, error } = failure.into_kind() else {
+        panic!("a rejected loaded create must remain in flight");
+    };
+    assert_eq!(
+        error
+            .clone()
+            .into_host_for_test()
+            .detail()
+            .code()
+            .unwrap()
+            .to_string(),
+        "InvalidRequestException"
+    );
+    assert_eq!(pending.identifier(), None);
+    let kept: JsonValue = serde_json::from_str(pending.token().expose_for_provider_call()).unwrap();
+    stored["phase"] = json!("unconfirmed");
+    stored["resends"] = json!(1);
+    assert_eq!(kept, stored);
+    assert_eq!(service.calls("CreateResource"), 1);
+    assert_eq!(service.calls("GetResourceRequestStatus"), 0);
+
+    let corrected_resource = vpc_resource().with_attribute("cidr_block", string(corrected_cidr));
+    let request = resume_request_for_token(corrected_resource, &create_token(kept)).await;
+    let outcome = provider
+        .resume_create(request)
+        .await
+        .expect("a corrected definition must recover within the client token window");
+    let carina_core::provider::ResumeOutcomeKind::Resent(created) = outcome.kind() else {
+        panic!("the accepted resend must complete as a resent create: {outcome:?}");
+    };
+    let carina_core::provider::CreateOutcomeKind::Success { state } = created.kind() else {
+        panic!("the corrected create must complete successfully: {created:?}");
+    };
+    assert_eq!(state.identifier(), &vpc_identifier());
+    assert_eq!(
+        request_client_tokens(&service, "CreateResource"),
+        [client_token.clone(), client_token]
+    );
+    let requests = service
+        .bodies("CreateResource")
+        .iter()
+        .map(|body| serde_json::from_str::<JsonValue>(body).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(requests.len(), 2);
+    let initial_desired: JsonValue =
+        serde_json::from_str(requests[0]["DesiredState"].as_str().unwrap()).unwrap();
+    let corrected_desired: JsonValue =
+        serde_json::from_str(requests[1]["DesiredState"].as_str().unwrap()).unwrap();
+    assert_eq!(initial_desired["CidrBlock"], "10.0.0.0/16");
+    assert_eq!(corrected_desired["CidrBlock"], corrected_cidr);
+    assert_eq!(service.calls("GetResourceRequestStatus"), 1);
+    assert_eq!(service.calls("GetResource"), 1);
 }
 
 #[tokio::test]
@@ -3494,11 +4069,13 @@ async fn retryable_failed_status_reissues_with_incremented_attempt_and_backoff()
             .expect("issue create"),
     );
 
+    let before = unix_time_secs();
     let (token, delay) = expect_create_pending(
         poll_test_create(&provider, resource.as_resource(), token)
             .await
             .expect("retry failed create"),
     );
+    let after = unix_time_secs();
     assert!(matches!(
         &token,
         CcCreateToken::Operation(CcCreateOperation::NotIssued(create)) if create.attempt() == 1
@@ -3506,6 +4083,13 @@ async fn retryable_failed_status_reissues_with_incremented_attempt_and_backoff()
     assert_eq!(delay, 10);
     assert_eq!(service.calls("GetResourceRequestStatus"), 1);
     assert_eq!(service.calls("CreateResource"), 1);
+    let retry = serde_json::to_value(&token).unwrap();
+    let retry_creation_time = retry["client_token_created_at_unix_secs"]
+        .as_u64()
+        .expect("a terminal retry must record its new client token creation time");
+    assert!((before..=after).contains(&retry_creation_time));
+    let original_client_token = &request_client_tokens(&service, "CreateResource")[0];
+    assert_ne!(retry["client_token"], original_client_token.as_str());
 
     let (token, delay) = expect_create_pending(
         poll_test_create(&provider, resource.as_resource(), token)
@@ -3524,6 +4108,7 @@ async fn retryable_failed_status_reissues_with_incremented_attempt_and_backoff()
     let client_tokens = request_client_tokens(&service, "CreateResource");
     assert_eq!(client_tokens.len(), 2);
     assert_ne!(client_tokens[0], client_tokens[1]);
+    assert_eq!(retry["client_token"], client_tokens[1]);
 }
 
 #[tokio::test(start_paused = true)]

@@ -27,7 +27,8 @@ use carina_aws_types::wasi_http::transport_connector_error_for_test;
 use carina_aws_types::{FinalAttempt, SendClassification};
 use carina_plugin_sdk::wasi_http::SendPhase;
 
-use crate::provider::{AwsccProviderConfig, NotIssuedCreate};
+use crate::provider::AwsccProviderConfig;
+use crate::provider::UnsentCreate;
 use crate::sdk_config::assert_bounded_policy;
 use crate::{AwsccProvider, BoundedSdkConfig};
 
@@ -300,7 +301,7 @@ async fn permanent_create_rejection_is_rejected_and_fails_not_issued_create() {
             "AWS::Test::Resource",
             serde_json::json!({}),
             None,
-            NotIssuedCreate::start(),
+            UnsentCreate::start(),
         )
         .await;
     let Err(error) = result else {

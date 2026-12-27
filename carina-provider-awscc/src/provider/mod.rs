@@ -41,10 +41,13 @@ use error_helpers::api_error_with_meta;
 pub use create_ownership::RecordableCreateIdentifier;
 
 // Re-export public API
+#[cfg(test)]
+pub(crate) use cloudcontrol::UnsentCreate;
 pub use cloudcontrol::{
-    CcCreateOperation, CcCreateToken, CcDeleteToken, CcRequestPhase, CcUpdateToken, ClientToken,
-    InFlightCreate, InFlightCreateRequest, InFlightRequest, NotAppliedCreate, NotIssuedCreate,
-    NotIssuedRequest, RequestToken, UnconfirmedCreate, UnconfirmedRequest,
+    CcCreateOperation, CcCreateToken, CcDeleteToken, CcLoadedCreateOperation, CcRequestPhase,
+    CcUpdateToken, ClientToken, InFlightCreate, InFlightCreateRequest, InFlightRequest,
+    NotAppliedCreate, NotIssuedCreate, NotIssuedRequest, RequestToken, UnconfirmedCreate,
+    UnconfirmedRequest,
 };
 pub use normalizer::{
     canonicalize_string_or_list_states_impl, normalize_state_string_dsl_transforms_impl,

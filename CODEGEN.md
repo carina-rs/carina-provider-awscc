@@ -121,10 +121,12 @@ composite identifier is classified separately.
 [create_ownership.rs](carina-provider-awscc/src/provider/create_ownership.rs)
 implements one ownership decision shared by poll, resume, expired-token recovery
 and issued poll send errors. There is no pre-create GetResource. No ownership fields
-are persisted: not-issued tokens contain phase, attempt, client_token and
-poll_after_secs; unconfirmed tokens add resends; in-flight tokens contain phase,
+are persisted: not-issued tokens contain phase, attempt, client_token,
+poll_after_secs and an optional client_token_created_at_unix_secs; unconfirmed tokens
+add resends; in-flight tokens contain phase,
 request, attempt, optional identifier and poll_after_secs. Read-back tokens contain
-phase, identifier and resource_type. These shapes and defaults equal main's.
+phase, identifier and resource_type. Every token shape written by a released version
+must keep decoding: add only optional fields.
 
 | Outcome | W1 | Observation and result |
 | --- | --- | --- |
@@ -143,8 +145,13 @@ Class C covers the remaining codes, absent/future codes and CANCEL_COMPLETE othe
 than AlreadyExists. An issued handle with a not-issued token is rejected without
 sending or recording. An issued unconfirmed poll applies the ownership decision to
 errors returned by send_unconfirmed_create; desired-state build errors preserve the
-pending token. An issued unconfirmed resume only re-pends the unchanged token; the next poll
-sends the request.
+pending token. So does an unconfirmed create whose ClientToken may be past the 36-hour
+window, or has no recorded creation time: nothing is sent, because Cloud Control
+would treat the request as a new create. An unissued resume treats a stored not-issued
+create as unconfirmed, so it gets the same age check and a rejection preserves it.
+An issued unconfirmed resume only re-pends the unchanged token. The host then
+calls resume again, not poll, so nothing is sent and the row is kept when the budget
+ends.
 
 The three ownership errors name the identifier and are never transient:
 

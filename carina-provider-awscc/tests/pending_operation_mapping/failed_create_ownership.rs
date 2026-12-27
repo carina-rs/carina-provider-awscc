@@ -98,7 +98,7 @@ impl Seam {
                     ),
                     None => CcCreateResume::Unissued(
                         TestCreateAttempt,
-                        token.into_operation().expect("operation token"),
+                        token.into_operation().expect("operation token").into(),
                     ),
                 };
                 provider
@@ -1381,7 +1381,8 @@ async fn issued_send_failure_requires_ownership_evidence(seam: Seam) {
             ])
             .await;
             let token = create_token(json!({"phase":"unconfirmed", "attempt":1,
-                "resends":1, "client_token":TEST_CLIENT_TOKEN}));
+                "resends":1, "client_token":TEST_CLIENT_TOKEN,
+                "client_token_created_at_unix_secs": unix_time_secs()}));
             let issued = TestIssuedCreate {
                 identifier: common::applied_identifier(fixture.identifier()),
             };
