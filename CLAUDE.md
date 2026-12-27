@@ -117,8 +117,8 @@ Generated IdentifierOrigin has two variants: ServiceIssued and CallerDetermined.
 New components default to CallerDetermined, including read-only identifiers.
 Evidence depends only on the generated config; supplied or omitted attributes,
 generated names, echoed identifiers and issued handles supply no evidence.
-There is no pre-create read or persisted ownership evidence. Create tokens retain
-main's field layout in every phase, including the read-back continuation.
+There is no pre-create read or persisted ownership evidence. Create tokens must stay
+decodable by later releases: add only optional fields, never rename or require one.
 
 The allow-list contains VPC.VpcId, InternetGateway.InternetGatewayId,
 RouteTable.RouteTableId, TransitGateway.Id, IPAM.IpamId, IPAMPool.IpamPoolId and
@@ -146,8 +146,16 @@ never resends, even with a retryable message. Never keep a terminal
 request in flight. An expired token completes a found read only with W1; not found
 leaves no resource and a read error remains pending. Poll, resume, expired-token
 recovery and issued poll send errors share one ownership decision. For an issued
-unconfirmed poll, a desired-state build error preserves the pending token. An issued
-unconfirmed resume only re-pends the unchanged token; the next poll sends the request.
+unconfirmed poll, a desired-state build error preserves the pending token. An
+unconfirmed create is re-sent only with proof that its ClientToken is inside the
+36-hour window (35 h 45 min after a 15-minute clock-skew margin), measured from the
+time the ClientToken was minted. A token that is too old, dated in the future or has
+no recorded time sends nothing and is preserved, for issued handles too. A not-issued
+create loaded from state is resumed as unconfirmed: the host keeps the loaded row when
+a resume is killed after sending, so the row does not prove that nothing was sent.
+Not-issued is proof only within the apply that created or is polling the create. An issued
+unconfirmed resume only re-pends the unchanged token. The host then calls resume
+again, not poll, so nothing is sent and the row is kept when the budget ends.
 An issued handle cannot
 carry a not-issued token. Recording adapters require RecordableCreateIdentifier,
 constructed only from SUCCESS, a read-back continuation, or that decision with W1.

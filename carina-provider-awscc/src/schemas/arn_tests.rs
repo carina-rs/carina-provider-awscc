@@ -148,12 +148,14 @@ const SHARED_UTILITIES: &[&str] = &[
     "GuardedAssumeRoleProvider",
     "GuardedAssumeRoleProvider::new",
     "FinalAttempt",
+    "FreshToken",
     "Idempotency",
     "ResendGuard",
     "SendClassification",
     "SendClassification::MaybeSent",
     "Transience",
     "load_sdk_config",
+    "unix_timestamp_now",
     "wasi_http::transport_connector_error_for_test",
 ];
 

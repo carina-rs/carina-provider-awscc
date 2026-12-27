@@ -1075,7 +1075,7 @@ impl CarinaProvider for AwsccProcessProvider {
         };
         let resume = match resume {
             SdkResume::Unissued(attempt, token) => {
-                CcCreateResume::Unissued(GuestResumeAttempt(attempt), token)
+                CcCreateResume::Unissued(GuestResumeAttempt(attempt), token.into())
             }
             SdkResume::Issued(resumed, token) => {
                 CcCreateResume::Issued(GuestResumedCreate(resumed), token)

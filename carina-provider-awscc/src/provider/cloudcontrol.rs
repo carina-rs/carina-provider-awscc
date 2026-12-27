@@ -73,7 +73,11 @@ impl From<String> for RequestToken {
 
 mod client_token {
     use super::{OperationStatus, PhasedToken, ProviderError, ReadBackContinuation, RequestToken};
+    use crate::provider::operations::CcPollAttempt;
+    use carina_aws_types::{FreshToken, unix_timestamp_now};
     use serde::{Deserialize, Serialize};
+
+    const CLIENT_TOKEN_WINDOW_SECS: u64 = 36 * 60 * 60;
 
     /// Opaque idempotency token for one logical CloudControl request.
     #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -259,12 +263,14 @@ mod client_token {
         }
     }
 
-    /// A create request that has not been sent.
+    /// A create with no accepted send in the running apply.
     #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
     pub struct NotIssuedCreate {
         attempt: u32,
         #[serde(default = "fresh_client_token")]
         client_token: ClientToken,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        client_token_created_at_unix_secs: Option<u64>,
         #[serde(default = "default_create_poll_after_secs")]
         poll_after_secs: u32,
     }
@@ -274,15 +280,16 @@ mod client_token {
             self.attempt
         }
 
-        pub(crate) fn start() -> Self {
+        fn start() -> Self {
             Self {
                 attempt: 0,
                 client_token: fresh_client_token(),
+                client_token_created_at_unix_secs: unix_timestamp_now().ok(),
                 poll_after_secs: default_create_poll_after_secs(),
             }
         }
 
-        pub(super) fn client_token(&self) -> &ClientToken {
+        fn client_token(&self) -> &ClientToken {
             &self.client_token
         }
 
@@ -299,12 +306,56 @@ mod client_token {
         }
     }
 
+    /// A create client token borrowed from an unsent or fresh create.
+    pub(super) struct CreateSendToken<'a>(&'a ClientToken);
+
+    impl CreateSendToken<'_> {
+        pub(super) fn as_str(&self) -> &str {
+            self.0.as_str()
+        }
+    }
+
+    /// Proof that no create send was accepted in the running apply.
+    pub(crate) struct UnsentCreate {
+        not_issued: NotIssuedCreate,
+    }
+
+    impl UnsentCreate {
+        pub(crate) fn start() -> Self {
+            Self {
+                not_issued: NotIssuedCreate::start(),
+            }
+        }
+
+        pub(crate) fn for_poll(not_issued: NotIssuedCreate, _attempt: &impl CcPollAttempt) -> Self {
+            Self { not_issued }
+        }
+
+        pub(crate) fn into_not_applied(self, error: ProviderError) -> NotAppliedCreate {
+            self.not_issued.into_not_applied(error)
+        }
+
+        pub(super) fn send_token(&self) -> CreateSendToken<'_> {
+            CreateSendToken(self.not_issued.client_token())
+        }
+
+        pub(super) fn into_in_flight(
+            self,
+            request: RequestToken,
+            identifier: Option<String>,
+        ) -> InFlightCreateRequest {
+            self.not_issued.into_in_flight(request, identifier)
+        }
+    }
+
     /// A create request whose previous send may have been accepted.
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
     pub struct UnconfirmedCreate {
         attempt: u32,
         resends: u32,
         client_token: ClientToken,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        client_token_created_at_unix_secs: Option<u64>,
         #[serde(default = "default_create_poll_after_secs")]
         poll_after_secs: u32,
     }
@@ -318,8 +369,13 @@ mod client_token {
             self.resends
         }
 
-        pub(super) fn client_token(&self) -> &ClientToken {
+        fn client_token(&self) -> &ClientToken {
             &self.client_token
+        }
+
+        pub(crate) fn check_resend(&self, now_unix_secs: u64) -> Option<FreshCreate<'_>> {
+            FreshToken::check(self, self.client_token_created_at_unix_secs?, now_unix_secs)
+                .map(|token| FreshCreate { token })
         }
 
         pub(super) fn to_in_flight(
@@ -328,6 +384,21 @@ mod client_token {
             identifier: Option<String>,
         ) -> InFlightCreateRequest {
             InFlightCreateRequest::new(request, self.attempt, identifier, self.poll_after_secs)
+        }
+    }
+
+    /// Proof that an unconfirmed create is inside the client-token window.
+    pub(crate) struct FreshCreate<'a> {
+        token: FreshToken<&'a UnconfirmedCreate, CLIENT_TOKEN_WINDOW_SECS>,
+    }
+
+    impl FreshCreate<'_> {
+        pub(super) fn send_token(&self) -> CreateSendToken<'_> {
+            CreateSendToken(self.token().client_token())
+        }
+
+        pub(super) fn token(&self) -> &UnconfirmedCreate {
+            self.token.token()
         }
     }
 
@@ -409,6 +480,7 @@ mod client_token {
             NotIssuedCreate {
                 attempt: self.request.attempt + 1,
                 client_token: fresh_client_token(),
+                client_token_created_at_unix_secs: unix_timestamp_now().ok(),
                 poll_after_secs: self.request.poll_after_secs,
             }
         }
@@ -419,7 +491,7 @@ mod client_token {
     }
 
     /// A create failure backed by proof that no send was accepted
-    /// (`NotIssuedCreate`) or that an accepted create terminally failed
+    /// (`UnsentCreate`) or that an accepted create terminally failed
     /// (`TerminallyFailedCreate`) and the ownership decision leaves no resource.
     #[derive(Debug)]
     #[doc(hidden)]
@@ -439,12 +511,44 @@ mod client_token {
     #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
     #[serde(tag = "phase", rename_all = "snake_case")]
     pub enum CcCreateOperation {
-        /// No create send could have been accepted by CloudControl.
+        /// No send was accepted during the running apply; loading loses this proof.
         NotIssued(NotIssuedCreate),
         /// A create send may have been accepted; resend only the same client token.
         Unconfirmed(UnconfirmedCreate),
         /// CloudControl accepted the create and returned a request token.
         InFlight(InFlightCreateRequest),
+    }
+
+    /// A saved create cannot prove that no send was accepted.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub enum CcLoadedCreateOperation {
+        Unconfirmed(UnconfirmedCreate),
+        InFlight(InFlightCreateRequest),
+    }
+
+    impl From<CcCreateOperation> for CcLoadedCreateOperation {
+        fn from(operation: CcCreateOperation) -> Self {
+            match operation {
+                CcCreateOperation::NotIssued(create) => Self::Unconfirmed(UnconfirmedCreate {
+                    attempt: create.attempt,
+                    resends: 1,
+                    client_token: create.client_token,
+                    client_token_created_at_unix_secs: create.client_token_created_at_unix_secs,
+                    poll_after_secs: create.poll_after_secs,
+                }),
+                CcCreateOperation::Unconfirmed(create) => Self::Unconfirmed(create),
+                CcCreateOperation::InFlight(create) => Self::InFlight(create),
+            }
+        }
+    }
+
+    impl From<CcLoadedCreateOperation> for CcCreateOperation {
+        fn from(operation: CcLoadedCreateOperation) -> Self {
+            match operation {
+                CcLoadedCreateOperation::Unconfirmed(create) => Self::Unconfirmed(create),
+                CcLoadedCreateOperation::InFlight(create) => Self::InFlight(create),
+            }
+        }
     }
 
     /// A host continuation, including the identifier-only read-back phase.
@@ -654,10 +758,12 @@ mod client_token {
     }
 
     pub(super) trait NotIssuedPhase: Sized {
+        type NotIssued;
         type Unconfirmed;
 
         fn attempt(&self) -> u32;
-        fn retry_not_issued(self) -> Self;
+        fn into_not_issued(self) -> Self::NotIssued;
+        fn retry_not_issued(self) -> Self::NotIssued;
         fn into_unconfirmed(self, resends: u32) -> Self::Unconfirmed;
     }
 
@@ -666,24 +772,32 @@ mod client_token {
         fn resend(&self, resends: u32) -> Self;
     }
 
-    impl NotIssuedPhase for NotIssuedCreate {
+    impl NotIssuedPhase for UnsentCreate {
+        type NotIssued = NotIssuedCreate;
         type Unconfirmed = UnconfirmedCreate;
 
         fn attempt(&self) -> u32 {
-            self.attempt
+            self.not_issued.attempt
         }
 
-        fn retry_not_issued(mut self) -> Self {
-            self.attempt += 1;
-            self
+        fn into_not_issued(self) -> Self::NotIssued {
+            self.not_issued
+        }
+
+        fn retry_not_issued(mut self) -> Self::NotIssued {
+            self.not_issued.attempt += 1;
+            self.not_issued
         }
 
         fn into_unconfirmed(self, resends: u32) -> Self::Unconfirmed {
             UnconfirmedCreate {
-                attempt: self.attempt,
+                attempt: self.not_issued.attempt,
                 resends,
-                client_token: self.client_token,
-                poll_after_secs: self.poll_after_secs,
+                client_token: self.not_issued.client_token,
+                client_token_created_at_unix_secs: self
+                    .not_issued
+                    .client_token_created_at_unix_secs,
+                poll_after_secs: self.not_issued.poll_after_secs,
             }
         }
     }
@@ -698,19 +812,25 @@ mod client_token {
                 attempt: self.attempt,
                 resends,
                 client_token: self.client_token.clone(),
+                client_token_created_at_unix_secs: self.client_token_created_at_unix_secs,
                 poll_after_secs: self.poll_after_secs,
             }
         }
     }
 
     impl NotIssuedPhase for NotIssuedRequest {
+        type NotIssued = Self;
         type Unconfirmed = UnconfirmedRequest;
 
         fn attempt(&self) -> u32 {
             self.attempt
         }
 
-        fn retry_not_issued(mut self) -> Self {
+        fn into_not_issued(self) -> Self::NotIssued {
+            self
+        }
+
+        fn retry_not_issued(mut self) -> Self::NotIssued {
             self.attempt += 1;
             self
         }
@@ -741,6 +861,12 @@ mod client_token {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        fn unsent_create_at(client_token_created_at_unix_secs: Option<u64>) -> UnsentCreate {
+            let mut create = UnsentCreate::start();
+            create.not_issued.client_token_created_at_unix_secs = client_token_created_at_unix_secs;
+            create
+        }
 
         fn in_flight_request() -> InFlightRequest {
             InFlightRequest::new(RequestToken::from("request"), 3)
@@ -800,7 +926,9 @@ mod client_token {
                     CcCreateToken::Operation(CcCreateOperation::NotIssued(token)) => token,
                     _ => unreachable!(),
                 };
-            let unconfirmed = not_issued.into_unconfirmed(1);
+            let unconfirmed =
+                UnsentCreate::for_poll(not_issued, &super::super::tests::poll_attempt())
+                    .into_unconfirmed(1);
             assert_eq!(
                 CcCreateToken::from(unconfirmed.clone()).poll_after_secs(),
                 37
@@ -818,6 +946,133 @@ mod client_token {
                 serde_json::from_str(&json).expect("deserialize continuation");
             assert_eq!(decoded, continuation);
             assert_eq!(decoded.poll_after_secs(), 37);
+        }
+
+        #[test]
+        fn unconfirmed_create_accepts_last_second_inside_resend_window() {
+            let create = unsent_create_at(Some(1_000_000)).into_unconfirmed(1);
+            let fresh = create
+                .check_resend(1_128_699)
+                .expect("the last second before 35 hours 45 minutes is safe");
+            assert!(std::ptr::eq(fresh.token(), &create));
+            assert_eq!(fresh.token.first_used_at_unix_secs(), 1_000_000);
+        }
+
+        #[test]
+        fn unconfirmed_create_refuses_first_second_outside_resend_window() {
+            let create = unsent_create_at(Some(1_000_000)).into_unconfirmed(1);
+            assert!(create.check_resend(1_128_700).is_none());
+        }
+
+        #[test]
+        fn unconfirmed_create_refuses_creation_time_in_the_future() {
+            let create = unsent_create_at(Some(1_000_000)).into_unconfirmed(1);
+            assert!(create.check_resend(999_999).is_none());
+        }
+
+        #[test]
+        fn unconfirmed_create_without_creation_time_cannot_prove_freshness() {
+            let json = serde_json::json!({
+                "phase": "unconfirmed",
+                "attempt": 0,
+                "resends": 1,
+                "client_token": "released-token",
+                "poll_after_secs": 37,
+            });
+            let CcCreateToken::Operation(CcCreateOperation::Unconfirmed(create)) =
+                serde_json::from_value::<CcCreateToken>(json.clone()).unwrap()
+            else {
+                panic!("a released unconfirmed token must remain decodable");
+            };
+            assert!(create.check_resend(1_000_000).is_none());
+            assert_eq!(
+                serde_json::to_value(CcCreateToken::from(create)).unwrap(),
+                json
+            );
+        }
+
+        #[test]
+        fn create_round_trips_and_resends_with_original_creation_time() {
+            let create = unsent_create_at(Some(1_000_000)).into_unconfirmed(1);
+            let continuation = CcCreateToken::from(create.clone());
+            let json = serde_json::to_string(&continuation).unwrap();
+            assert_eq!(
+                serde_json::from_str::<CcCreateToken>(&json).unwrap(),
+                continuation
+            );
+            assert_eq!(
+                serde_json::to_value(&continuation).unwrap()["client_token_created_at_unix_secs"],
+                1_000_000
+            );
+
+            let resent = create.resend(2);
+            assert_eq!(resent.client_token_created_at_unix_secs, Some(1_000_000));
+            assert!(resent.check_resend(1_128_700).is_none());
+        }
+
+        #[test]
+        fn not_sent_create_retry_keeps_client_token_creation_time() {
+            for creation_time in [Some(1_000_000), None] {
+                let create = unsent_create_at(creation_time);
+                let client_token = create.not_issued.client_token().clone();
+                let retry = create.retry_not_issued();
+                assert_eq!(retry.client_token(), &client_token);
+                assert_eq!(retry.attempt(), 1);
+                assert_eq!(retry.client_token_created_at_unix_secs, creation_time);
+
+                let resent = UnsentCreate::for_poll(retry, &super::super::tests::poll_attempt())
+                    .into_unconfirmed(1);
+                assert_eq!(resent.client_token_created_at_unix_secs, creation_time);
+                assert_eq!(
+                    resent.check_resend(1_000_000).is_some(),
+                    creation_time.is_some()
+                );
+                assert!(resent.check_resend(2_000_000).is_none());
+            }
+        }
+
+        #[test]
+        fn loaded_not_issued_create_is_unconfirmed_with_original_token_time_attempt_and_cadence() {
+            for creation_time in [Some(1_000_000), None] {
+                let mut stored = serde_json::json!({
+                    "phase": "not_issued",
+                    "attempt": 3,
+                    "client_token": "stored-token",
+                    "poll_after_secs": 37,
+                });
+                if let Some(time) = creation_time {
+                    stored["client_token_created_at_unix_secs"] = time.into();
+                }
+                let operation =
+                    serde_json::from_value::<CcCreateOperation>(stored.clone()).unwrap();
+                let loaded = CcLoadedCreateOperation::from(operation);
+                let CcLoadedCreateOperation::Unconfirmed(ref create) = loaded else {
+                    panic!("a saved not-issued create must be unconfirmed");
+                };
+                assert_eq!(create.client_token().as_str(), "stored-token");
+                assert_eq!(create.client_token_created_at_unix_secs, creation_time);
+                assert_eq!(create.attempt(), 3);
+                assert_eq!(create.poll_after_secs, 37);
+                assert_eq!(create.resends(), 1);
+                stored["phase"] = "unconfirmed".into();
+                stored["resends"] = 1.into();
+                assert_eq!(
+                    serde_json::to_value(CcCreateOperation::from(loaded)).unwrap(),
+                    stored
+                );
+            }
+        }
+
+        #[test]
+        fn decoded_create_without_client_token_mints_one_without_creation_time() {
+            let stored = serde_json::json!({"phase": "not_issued", "attempt": 3});
+            let operation = serde_json::from_value::<CcCreateOperation>(stored).unwrap();
+            let CcLoadedCreateOperation::Unconfirmed(create) = operation.into() else {
+                panic!("a saved not-issued create must be unconfirmed");
+            };
+            assert!(!create.client_token().as_str().is_empty());
+            assert_eq!(create.client_token_created_at_unix_secs, None);
+            assert!(create.check_resend(1_000_000).is_none());
         }
 
         #[test]
@@ -848,13 +1103,13 @@ mod client_token {
     }
 }
 
-pub(crate) use client_token::TerminallyFailedCreate;
 pub use client_token::{
-    CcCreateOperation, CcCreateToken, CcRequestPhase, ClientToken, InFlightCreateRequest,
-    InFlightRequest, NotAppliedCreate, NotIssuedCreate, NotIssuedRequest, UnconfirmedCreate,
-    UnconfirmedRequest,
+    CcCreateOperation, CcCreateToken, CcLoadedCreateOperation, CcRequestPhase, ClientToken,
+    InFlightCreateRequest, InFlightRequest, NotAppliedCreate, NotIssuedCreate, NotIssuedRequest,
+    UnconfirmedCreate, UnconfirmedRequest,
 };
-use client_token::{NotIssuedPhase, TerminallyFailedRequest, UnconfirmedPhase};
+use client_token::{CreateSendToken, NotIssuedPhase, TerminallyFailedRequest, UnconfirmedPhase};
+pub(crate) use client_token::{FreshCreate, TerminallyFailedCreate, UnsentCreate};
 
 /// Continuation state for a CloudControl update operation.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1215,7 +1470,7 @@ impl AwsccProvider {
         type_name: &str,
         desired_state: serde_json::Value,
         operation_config: Option<&carina_core::schema::OperationConfig>,
-        token: NotIssuedCreate,
+        token: UnsentCreate,
     ) -> Result<CcCreateSend, NotAppliedCreate> {
         let retry_policy = Self::request_retry_policy(
             operation_config,
@@ -1232,7 +1487,7 @@ impl AwsccProvider {
         type_name: &str,
         desired_state: serde_json::Value,
         operation_config: Option<&carina_core::schema::OperationConfig>,
-        token: &UnconfirmedCreate,
+        token: FreshCreate<'_>,
     ) -> Result<CcCreatePending, InFlightCreate> {
         let retry_policy = Self::request_retry_policy(
             operation_config,
@@ -1245,20 +1500,19 @@ impl AwsccProvider {
     }
 
     // Contract checked against aws-sdk-cloudcontrol 1.103.0 on 2026-10-28 for
-    // every create/update/delete ClientToken member: "A unique identifier to
-    // ensure the idempotency of the resource request. As a best practice,
-    // specify this token to ensure idempotency, so that Amazon Web Services
-    // Cloud Control API can accurately distinguish between request retries and
-    // new resource requests. You might retry a resource request to ensure that
-    // it was successfully received." Its ClientTokenConflictException docs
-    // add, "However, client token expire after 36 hours." Within that documented
-    // window, resending any CloudControl mutation with the same ClientToken
-    // cannot apply it twice.
+    // every create/update/delete ClientToken member: within the token window,
+    // resending any mutation with the same ClientToken cannot apply it twice.
+    // Update/delete tokens are never kept in state, so are re-sent only within
+    // one operation. CreateResource API reference, read 2026-12-27:
+    // https://docs.aws.amazon.com/cloudcontrolapi/latest/APIReference/API_CreateResource.html
+    // "A client token is valid for 36 hours once used. After that, a resource
+    // request with the same client token is treated as a new request."
+    // Unconfirmed creates are checked against this window before resending.
     async fn send_create_request(
         &self,
         type_name: &str,
         desired_state: &serde_json::Value,
-        client_token: &ClientToken,
+        client_token: CreateSendToken<'_>,
     ) -> Result<CreateResourceOutput, Box<SdkError<CreateResourceError, HttpResponse>>> {
         self.cloudcontrol_client
             .inner()
@@ -1275,11 +1529,11 @@ impl AwsccProvider {
         &self,
         type_name: &str,
         desired_state: serde_json::Value,
-        token: NotIssuedCreate,
+        token: UnsentCreate,
         retry_policy: RetryPolicy,
     ) -> Result<CcCreateSend, NotAppliedCreate> {
         let result = self
-            .send_create_request(type_name, &desired_state, token.client_token())
+            .send_create_request(type_name, &desired_state, token.send_token())
             .await;
 
         match result {
@@ -1366,12 +1620,13 @@ impl AwsccProvider {
         &self,
         type_name: &str,
         desired_state: serde_json::Value,
-        token: &UnconfirmedCreate,
+        token: FreshCreate<'_>,
         retry_policy: RetryPolicy,
     ) -> ProviderResult<CcCreatePending> {
         let result = self
-            .send_create_request(type_name, &desired_state, token.client_token())
+            .send_create_request(type_name, &desired_state, token.send_token())
             .await;
+        let token = token.token();
 
         match result {
             Ok(response) => {
@@ -1864,7 +2119,7 @@ impl AwsccProvider {
         type_name: &str,
         pending: Phase,
         retry_policy: RetryPolicy,
-    ) -> NotIssuedDecision<Phase, Phase::Unconfirmed>
+    ) -> NotIssuedDecision<Phase::NotIssued, Phase::Unconfirmed>
     where
         E: std::error::Error + ProvideErrorKind + ProvideErrorMetadata + 'static,
         Phase: NotIssuedPhase,
@@ -1874,7 +2129,7 @@ impl AwsccProvider {
         let retry = |pending: Phase| {
             if attempt >= retry_policy.max_attempts {
                 return NotIssuedDecision::Fail {
-                    not_issued: pending,
+                    not_issued: pending.into_not_issued(),
                 };
             }
             let delay_secs = retry_policy.delay_secs(attempt);
@@ -1903,7 +2158,7 @@ impl AwsccProvider {
         match classification {
             SendClassification::NotSent(Transience::Transient) => retry(pending),
             SendClassification::NotSent(Transience::Permanent) => NotIssuedDecision::Fail {
-                not_issued: pending,
+                not_issued: pending.into_not_issued(),
             },
             SendClassification::MaybeSent {
                 final_attempt: FinalAttempt::NotSent(Transience::Permanent),
@@ -1938,7 +2193,7 @@ impl AwsccProvider {
             }
             SendClassification::Rejected if Self::is_retryable_rejection(error) => retry(pending),
             SendClassification::Rejected => NotIssuedDecision::Fail {
-                not_issued: pending,
+                not_issued: pending.into_not_issued(),
             },
         }
     }
@@ -2435,6 +2690,24 @@ enum CloudControlWarning {
 mod tests {
     use super::*;
 
+    pub(super) fn poll_attempt() -> carina_core::provider::PollAttempt {
+        use carina_core::provider::{PendingToken, Poll, Sent};
+        use carina_core::resource::ResourceId;
+
+        let attempt = carina_core::test_utils::provider_text::create_attempt_for_test(
+            ResourceId::with_provider_identity("awscc", "ec2.Vpc", "pending", None),
+        );
+        let pending = attempt.pending(
+            PendingToken::new("test-create"),
+            Sent::AllRequestAttributes,
+            5,
+        );
+        let Poll::Unissued(attempt) = pending.into_poll() else {
+            panic!("an identifier-less create must yield an unissued poll");
+        };
+        attempt
+    }
+
     #[test]
     fn read_error_classifier_distinguishes_transient_from_permanent_transport() {
         use aws_smithy_runtime_api::client::result::ConnectorError;
@@ -2561,8 +2834,8 @@ mod tests {
         #[test]
         fn not_issued_create_before_transmit_timeout_retries_same_client_token() {
             let error = before_transmit_error(Transience::Transient, false);
-            let pending = NotIssuedCreate::start();
-            let client_token = pending.client_token().clone();
+            let pending = UnsentCreate::start();
+            let client_token = pending.send_token().as_str().to_string();
             let NotIssuedDecision::Retry {
                 pending,
                 delay_secs,
@@ -2576,7 +2849,10 @@ mod tests {
             else {
                 panic!("a transient pre-transmit timeout must schedule a bounded retry");
             };
-            assert_eq!(pending.client_token(), &client_token);
+            assert_eq!(
+                serde_json::to_value(&pending).unwrap()["client_token"],
+                client_token
+            );
             assert_eq!(pending.attempt(), 1);
             assert_eq!(delay_secs, policy().delay_secs(0));
 
@@ -2586,7 +2862,7 @@ mod tests {
                         &crate::test_support::diagnostics(),
                         &error,
                         "AWS::Test::Resource",
-                        pending,
+                        UnsentCreate::for_poll(pending, &poll_attempt()),
                         policy()
                     ),
                     NotIssuedDecision::Fail { .. }
@@ -2599,7 +2875,7 @@ mod tests {
         fn unconfirmed_create_before_transmit_timeout_retries_same_client_token() {
             for prior_maybe_sent in [false, true] {
                 let error = before_transmit_error(Transience::Transient, prior_maybe_sent);
-                let pending = NotIssuedCreate::start().into_unconfirmed(2);
+                let pending = UnsentCreate::start().into_unconfirmed(2);
                 let UnconfirmedDecision::Resend {
                     pending: retry,
                     delay_secs,
@@ -2613,7 +2889,10 @@ mod tests {
                 else {
                     panic!("a transient pre-transmit timeout must resend the unconfirmed create");
                 };
-                assert_eq!(retry.client_token(), pending.client_token());
+                assert_eq!(
+                    serde_json::to_value(&retry).unwrap()["client_token"],
+                    serde_json::to_value(&pending).unwrap()["client_token"]
+                );
                 assert_eq!(retry.attempt(), pending.attempt());
                 assert_eq!(retry.resends(), 3);
                 assert_eq!(delay_secs, policy().delay_secs(2));
@@ -2629,8 +2908,8 @@ mod tests {
                     final_attempt: FinalAttempt::NotSent(Transience::Transient),
                 }
             );
-            let pending = NotIssuedCreate::start();
-            let client_token = pending.client_token().clone();
+            let pending = UnsentCreate::start();
+            let client_token = pending.send_token().as_str().to_string();
             let NotIssuedDecision::Unconfirmed { pending, .. } =
                 AwsccProvider::not_issued_retry_decision(
                     &crate::test_support::diagnostics(),
@@ -2642,7 +2921,10 @@ mod tests {
             else {
                 panic!("an earlier send must remain unconfirmed after a pre-transmit timeout");
             };
-            assert_eq!(pending.client_token(), &client_token);
+            assert_eq!(
+                serde_json::to_value(&pending).unwrap()["client_token"],
+                client_token
+            );
             assert_eq!(pending.attempt(), 0);
             assert_eq!(pending.resends(), 1);
         }
@@ -2650,12 +2932,12 @@ mod tests {
         #[test]
         fn not_issued_create_permanent_pre_transmit_failure_fails() {
             let error = before_transmit_error(Transience::Permanent, false);
-            let pending = NotIssuedCreate::start();
+            let pending = UnsentCreate::start().into_not_issued();
             let NotIssuedDecision::Fail { not_issued } = AwsccProvider::not_issued_retry_decision(
                 &crate::test_support::diagnostics(),
                 &error,
                 "AWS::Test::Resource",
-                pending.clone(),
+                UnsentCreate::for_poll(pending.clone(), &poll_attempt()),
                 policy(),
             ) else {
                 panic!("a permanent failure before any possible send must fail");
@@ -2667,8 +2949,8 @@ mod tests {
         fn not_issued_create_maybe_sent_then_permanent_pre_transmit_failure_preserves_client_token()
         {
             let error = before_transmit_error(Transience::Permanent, true);
-            let pending = NotIssuedCreate::start();
-            let client_token = pending.client_token().clone();
+            let pending = UnsentCreate::start();
+            let client_token = pending.send_token().as_str().to_string();
             let NotIssuedDecision::Preserve { pending } = AwsccProvider::not_issued_retry_decision(
                 &crate::test_support::diagnostics(),
                 &error,
@@ -2678,7 +2960,10 @@ mod tests {
             ) else {
                 panic!("an earlier possible send must be preserved after a permanent failure");
             };
-            assert_eq!(pending.client_token(), &client_token);
+            assert_eq!(
+                serde_json::to_value(&pending).unwrap()["client_token"],
+                client_token
+            );
             assert_eq!(pending.attempt(), 0);
             assert_eq!(pending.resends(), 1);
         }
@@ -2687,7 +2972,7 @@ mod tests {
         fn unconfirmed_create_permanent_pre_transmit_failure_preserves() {
             for prior_maybe_sent in [false, true] {
                 let error = before_transmit_error(Transience::Permanent, prior_maybe_sent);
-                let pending = NotIssuedCreate::start().into_unconfirmed(1);
+                let pending = UnsentCreate::start().into_unconfirmed(1);
                 assert!(matches!(
                     AwsccProvider::unconfirmed_retry_decision(
                         &crate::test_support::diagnostics(),

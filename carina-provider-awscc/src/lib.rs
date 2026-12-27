@@ -34,8 +34,8 @@ mod resend_guard;
 
 // Re-export main types
 pub use provider::{
-    AwsccProvider, CcCreateOperation, CcCreateToken, CcDeleteToken, CcRequestPhase, CcUpdateToken,
-    ClientToken, InFlightCreate, RequestToken,
+    AwsccProvider, CcCreateOperation, CcCreateToken, CcDeleteToken, CcLoadedCreateOperation,
+    CcRequestPhase, CcUpdateToken, ClientToken, InFlightCreate, RequestToken,
 };
 pub use sdk_config::BoundedSdkConfig;
 

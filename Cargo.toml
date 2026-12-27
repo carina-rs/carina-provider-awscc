@@ -16,5 +16,5 @@ carina-plugin-sdk = { git = "https://github.com/carina-rs/carina", rev = "68e862
 carina-provider-protocol = { git = "https://github.com/carina-rs/carina", rev = "68e86259025378f95ab7a040fb624f4d0f5d5e78" }
 carina-provider-resolver = { git = "https://github.com/carina-rs/carina", rev = "68e86259025378f95ab7a040fb624f4d0f5d5e78" }
 # Disable defaults here so every inherited dependency uses explicit service features.
-carina-aws-types = { git = "https://github.com/carina-rs/carina-provider-aws", rev = "e5d133267bc5b297970274a3e6ce122b0a67dd75", default-features = false }
-carina-docgen = { git = "https://github.com/carina-rs/carina-provider-aws", rev = "e5d133267bc5b297970274a3e6ce122b0a67dd75" }
+carina-aws-types = { git = "https://github.com/carina-rs/carina-provider-aws", rev = "bf095ceda394e6bef42eefa4739c1db1cde4da6a", default-features = false }
+carina-docgen = { git = "https://github.com/carina-rs/carina-provider-aws", rev = "bf095ceda394e6bef42eefa4739c1db1cde4da6a" }
