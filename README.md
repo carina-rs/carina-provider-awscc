@@ -44,6 +44,21 @@ including any configured assumed role. The provider resolves aliases and key IDs
 key ARNs for comparison, so equivalent values do not cause spurious changes. Authored
 configuration and saved values remain unchanged.
 
+### Verifying a release download
+
+`carina init` verifies what it installs from the registry. To check a file taken from the [GitHub Releases page](https://github.com/carina-rs/carina-provider-awscc/releases) instead, use the GitHub CLI. Every `v*` release after v0.17.0 carries a build provenance attestation for the WASM and the docs bundle. Look up the commit of the release tag, then require the file to have been built from that tag and commit by the shared build workflow:
+
+```bash
+commit=$(gh api repos/carina-rs/carina-provider-awscc/commits/v<version> --jq .sha) &&
+gh attestation verify carina-provider-awscc-v<version>.wasm \
+  --repo carina-rs/carina-provider-awscc \
+  --source-ref refs/tags/v<version> \
+  --source-digest "$commit" \
+  --signer-workflow carina-rs/provider-release/.github/workflows/build.yml
+```
+
+The docs bundle, `carina-provider-awscc-v<version>-docs.tar.gz`, is checked the same way. The command exits non-zero if the file has no attestation that matches all of these. Keep the `&&`: if the lookup fails, `$commit` can be empty, and gh skips the check for an empty digest.
+
 ## Supported services
 
 Budgets, CloudFront, CloudWatch, DynamoDB, EC2, ECR, ECS, Elastic Load Balancing v2, IAM, Identity Store, KMS, CloudWatch Logs, Organizations, Route 53, S3, EventBridge Scheduler, SNS, SSM, IAM Identity Center (SSO), and WAFv2.
