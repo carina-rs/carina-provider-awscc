@@ -263,6 +263,68 @@ mod client_token {
         }
     }
 
+    /// Whether a create that terminally fails may be sent again with a new ClientToken.
+    ///
+    /// The host keeps the row it loaded while a resume runs, so a new ClientToken sent
+    /// by a killed resume would be unknown to the next apply (issue #690).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(from = "CreateRetryWire", into = "CreateRetryWire")]
+    enum CreateRetry {
+        /// Not re-sent by a resume. A retry is possible up to the attempt limit, but
+        /// only from a poll: a loaded in-flight create is `Allowed` too, and a resume
+        /// has no `CcPollAttempt` to retry with.
+        Allowed { attempt: u32 },
+        /// The create was loaded from state and sent again by a resume.
+        Forbidden { attempt: u32 },
+    }
+
+    impl CreateRetry {
+        fn attempt(self) -> u32 {
+            match self {
+                Self::Allowed { attempt } | Self::Forbidden { attempt } => attempt,
+            }
+        }
+
+        fn forbid(self) -> Self {
+            Self::Forbidden {
+                attempt: self.attempt(),
+            }
+        }
+    }
+
+    // WASM polls a resumed create through the ordinary poll export, so the token
+    // itself must carry the prohibition. Rows from older releases omit the field;
+    // loading them for a resend always sets it.
+    #[derive(Serialize, Deserialize)]
+    struct CreateRetryWire {
+        attempt: u32,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        new_client_token_forbidden: bool,
+    }
+
+    impl From<CreateRetryWire> for CreateRetry {
+        fn from(wire: CreateRetryWire) -> Self {
+            let CreateRetryWire {
+                attempt,
+                new_client_token_forbidden,
+            } = wire;
+            if new_client_token_forbidden {
+                Self::Forbidden { attempt }
+            } else {
+                Self::Allowed { attempt }
+            }
+        }
+    }
+
+    impl From<CreateRetry> for CreateRetryWire {
+        fn from(retry: CreateRetry) -> Self {
+            Self {
+                attempt: retry.attempt(),
+                new_client_token_forbidden: matches!(retry, CreateRetry::Forbidden { .. }),
+            }
+        }
+    }
+
     /// A create with no accepted send in the running apply.
     #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
     pub struct NotIssuedCreate {
@@ -298,7 +360,14 @@ mod client_token {
             request: RequestToken,
             identifier: Option<String>,
         ) -> InFlightCreateRequest {
-            InFlightCreateRequest::new(request, self.attempt, identifier, self.poll_after_secs)
+            InFlightCreateRequest::new(
+                request,
+                CreateRetry::Allowed {
+                    attempt: self.attempt,
+                },
+                identifier,
+                self.poll_after_secs,
+            )
         }
 
         pub(crate) fn into_not_applied(self, error: ProviderError) -> NotAppliedCreate {
@@ -351,7 +420,8 @@ mod client_token {
     /// A create request whose previous send may have been accepted.
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
     pub struct UnconfirmedCreate {
-        attempt: u32,
+        #[serde(flatten)]
+        retry: CreateRetry,
         resends: u32,
         client_token: ClientToken,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -362,7 +432,7 @@ mod client_token {
 
     impl UnconfirmedCreate {
         pub fn attempt(&self) -> u32 {
-            self.attempt
+            self.retry.attempt()
         }
 
         pub fn resends(&self) -> u32 {
@@ -383,7 +453,7 @@ mod client_token {
             request: RequestToken,
             identifier: Option<String>,
         ) -> InFlightCreateRequest {
-            InFlightCreateRequest::new(request, self.attempt, identifier, self.poll_after_secs)
+            InFlightCreateRequest::new(request, self.retry, identifier, self.poll_after_secs)
         }
     }
 
@@ -406,7 +476,8 @@ mod client_token {
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
     pub struct InFlightCreateRequest {
         request: RequestToken,
-        attempt: u32,
+        #[serde(flatten)]
+        retry: CreateRetry,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         identifier: Option<String>,
         #[serde(default = "default_create_poll_after_secs")]
@@ -419,7 +490,7 @@ mod client_token {
         }
 
         pub fn attempt(&self) -> u32 {
-            self.attempt
+            self.retry.attempt()
         }
 
         pub fn identifier(&self) -> Option<&str> {
@@ -428,13 +499,13 @@ mod client_token {
 
         fn new(
             request: RequestToken,
-            attempt: u32,
+            retry: CreateRetry,
             identifier: Option<String>,
             poll_after_secs: u32,
         ) -> Self {
             Self {
                 request,
-                attempt,
+                retry,
                 identifier,
                 poll_after_secs,
             }
@@ -468,20 +539,29 @@ mod client_token {
             &self.status
         }
 
-        pub(crate) fn attempt(&self) -> u32 {
-            self.request.attempt
-        }
-
         pub(crate) fn identifier(&self) -> Option<&str> {
             self.request.identifier()
         }
 
-        pub(crate) fn retry_after_terminal_failure(self) -> NotIssuedCreate {
-            NotIssuedCreate {
-                attempt: self.request.attempt + 1,
-                client_token: fresh_client_token(),
-                client_token_created_at_unix_secs: unix_timestamp_now().ok(),
-                poll_after_secs: self.request.poll_after_secs,
+        /// Mint a new ClientToken for a create polled by the apply that recorded it.
+        /// Returns the new create and the attempt that failed. A resume has no
+        /// `CcPollAttempt`, and a create it sent again is `Forbidden`.
+        pub(crate) fn retry_after_terminal_failure(
+            self,
+            max_attempts: u32,
+            _attempt: &impl CcPollAttempt,
+        ) -> Result<(NotIssuedCreate, u32), Self> {
+            match self.request.retry {
+                CreateRetry::Allowed { attempt } if attempt < max_attempts => Ok((
+                    NotIssuedCreate {
+                        attempt: attempt + 1,
+                        client_token: fresh_client_token(),
+                        client_token_created_at_unix_secs: unix_timestamp_now().ok(),
+                        poll_after_secs: self.request.poll_after_secs,
+                    },
+                    attempt,
+                )),
+                CreateRetry::Allowed { .. } | CreateRetry::Forbidden { .. } => Err(self),
             }
         }
 
@@ -519,24 +599,52 @@ mod client_token {
         InFlight(InFlightCreateRequest),
     }
 
+    /// An unconfirmed create loaded from state. Resumes send it through `for_resend`,
+    /// which forbids a later retry with a new ClientToken. Converting it back to a
+    /// `CcCreateOperation` is for keeping the row as loaded, not for sending it.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct LoadedUnconfirmedCreate(UnconfirmedCreate);
+
+    impl LoadedUnconfirmedCreate {
+        pub(crate) fn for_resend(&self) -> UnconfirmedCreate {
+            UnconfirmedCreate {
+                retry: self.0.retry.forbid(),
+                ..self.0.clone()
+            }
+        }
+    }
+
+    impl From<LoadedUnconfirmedCreate> for CcCreateOperation {
+        /// The row as loaded, for preserving it without a send.
+        fn from(create: LoadedUnconfirmedCreate) -> Self {
+            Self::Unconfirmed(create.0)
+        }
+    }
+
     /// A saved create cannot prove that no send was accepted.
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub enum CcLoadedCreateOperation {
-        Unconfirmed(UnconfirmedCreate),
+        Unconfirmed(LoadedUnconfirmedCreate),
         InFlight(InFlightCreateRequest),
     }
 
     impl From<CcCreateOperation> for CcLoadedCreateOperation {
         fn from(operation: CcCreateOperation) -> Self {
             match operation {
-                CcCreateOperation::NotIssued(create) => Self::Unconfirmed(UnconfirmedCreate {
-                    attempt: create.attempt,
-                    resends: 1,
-                    client_token: create.client_token,
-                    client_token_created_at_unix_secs: create.client_token_created_at_unix_secs,
-                    poll_after_secs: create.poll_after_secs,
-                }),
-                CcCreateOperation::Unconfirmed(create) => Self::Unconfirmed(create),
+                CcCreateOperation::NotIssued(create) => {
+                    Self::Unconfirmed(LoadedUnconfirmedCreate(UnconfirmedCreate {
+                        retry: CreateRetry::Allowed {
+                            attempt: create.attempt,
+                        },
+                        resends: 1,
+                        client_token: create.client_token,
+                        client_token_created_at_unix_secs: create.client_token_created_at_unix_secs,
+                        poll_after_secs: create.poll_after_secs,
+                    }))
+                }
+                CcCreateOperation::Unconfirmed(create) => {
+                    Self::Unconfirmed(LoadedUnconfirmedCreate(create))
+                }
                 CcCreateOperation::InFlight(create) => Self::InFlight(create),
             }
         }
@@ -545,7 +653,7 @@ mod client_token {
     impl From<CcLoadedCreateOperation> for CcCreateOperation {
         fn from(operation: CcLoadedCreateOperation) -> Self {
             match operation {
-                CcLoadedCreateOperation::Unconfirmed(create) => Self::Unconfirmed(create),
+                CcLoadedCreateOperation::Unconfirmed(create) => create.into(),
                 CcLoadedCreateOperation::InFlight(create) => Self::InFlight(create),
             }
         }
@@ -624,14 +732,14 @@ mod client_token {
                     .finish(),
                 Self::Unconfirmed(create) => f
                     .debug_struct("Unconfirmed")
-                    .field("attempt", &create.attempt)
+                    .field("retry", &create.retry)
                     .field("resends", &create.resends)
                     .field("poll_after_secs", &create.poll_after_secs)
                     .finish(),
                 Self::InFlight(create) => f
                     .debug_struct("InFlight")
                     .field("request", &create.request)
-                    .field("attempt", &create.attempt)
+                    .field("retry", &create.retry)
                     .field("identifier", &create.identifier)
                     .field("poll_after_secs", &create.poll_after_secs)
                     .finish(),
@@ -791,7 +899,9 @@ mod client_token {
 
         fn into_unconfirmed(self, resends: u32) -> Self::Unconfirmed {
             UnconfirmedCreate {
-                attempt: self.not_issued.attempt,
+                retry: CreateRetry::Allowed {
+                    attempt: self.not_issued.attempt,
+                },
                 resends,
                 client_token: self.not_issued.client_token,
                 client_token_created_at_unix_secs: self
@@ -809,7 +919,7 @@ mod client_token {
 
         fn resend(&self, resends: u32) -> Self {
             Self {
-                attempt: self.attempt,
+                retry: self.retry,
                 resends,
                 client_token: self.client_token.clone(),
                 client_token_created_at_unix_secs: self.client_token_created_at_unix_secs,
@@ -875,7 +985,7 @@ mod client_token {
         fn in_flight_create() -> InFlightCreateRequest {
             InFlightCreateRequest::new(
                 RequestToken::from("create"),
-                3,
+                CreateRetry::Allowed { attempt: 3 },
                 None,
                 super::super::POLL_AFTER_SECS,
             )
@@ -1049,6 +1159,7 @@ mod client_token {
                 let CcLoadedCreateOperation::Unconfirmed(ref create) = loaded else {
                     panic!("a saved not-issued create must be unconfirmed");
                 };
+                let create = &create.0;
                 assert_eq!(create.client_token().as_str(), "stored-token");
                 assert_eq!(create.client_token_created_at_unix_secs, creation_time);
                 assert_eq!(create.attempt(), 3);
@@ -1070,9 +1181,57 @@ mod client_token {
             let CcLoadedCreateOperation::Unconfirmed(create) = operation.into() else {
                 panic!("a saved not-issued create must be unconfirmed");
             };
+            let create = create.0;
             assert!(!create.client_token().as_str().is_empty());
             assert_eq!(create.client_token_created_at_unix_secs, None);
             assert!(create.check_resend(1_000_000).is_none());
+        }
+
+        #[test]
+        fn resent_loaded_create_forbids_a_new_client_token_through_every_phase() {
+            // Rows of released versions, without `new_client_token_forbidden`.
+            for stored in [
+                serde_json::json!({"phase":"not_issued", "attempt":3, "client_token":"stored"}),
+                serde_json::json!({"phase":"unconfirmed", "attempt":3, "resends":1, "client_token":"stored"}),
+            ] {
+                let operation = serde_json::from_value::<CcCreateOperation>(stored).unwrap();
+                let CcLoadedCreateOperation::Unconfirmed(loaded) = operation.into() else {
+                    panic!("a saved unaccepted create must be unconfirmed");
+                };
+                let kept = serde_json::to_value(CcCreateOperation::from(loaded.clone())).unwrap();
+                assert_eq!(kept.get("new_client_token_forbidden"), None);
+
+                let resent = loaded.for_resend().resend(2);
+                let in_flight = resent.to_in_flight("request".into(), None);
+                for operation in [
+                    CcCreateOperation::from(resent),
+                    CcCreateOperation::from(in_flight),
+                ] {
+                    let json = serde_json::to_value(&operation).unwrap();
+                    assert_eq!(json["new_client_token_forbidden"], true);
+                    assert_eq!(json["attempt"], 3);
+                    let decoded: CcCreateOperation = serde_json::from_value(json).unwrap();
+                    assert_eq!(decoded, operation);
+                }
+            }
+        }
+
+        #[test]
+        fn only_an_allowed_create_mints_a_new_client_token_after_a_terminal_failure() {
+            for (forbidden, attempt, expected) in
+                [(false, 1, Some(2)), (false, 2, None), (true, 0, None)]
+            {
+                let request: InFlightCreateRequest = serde_json::from_value(serde_json::json!({
+                    "request": "failed", "attempt": attempt,
+                    "new_client_token_forbidden": forbidden,
+                }))
+                .unwrap();
+                let failure =
+                    TerminallyFailedCreate::from_status(request, OperationStatus::Failed).unwrap();
+                let retry =
+                    failure.retry_after_terminal_failure(2, &super::super::tests::poll_attempt());
+                assert_eq!(retry.ok().map(|(create, _)| create.attempt()), expected);
+            }
         }
 
         #[test]
@@ -1105,8 +1264,8 @@ mod client_token {
 
 pub use client_token::{
     CcCreateOperation, CcCreateToken, CcLoadedCreateOperation, CcRequestPhase, ClientToken,
-    InFlightCreateRequest, InFlightRequest, NotAppliedCreate, NotIssuedCreate, NotIssuedRequest,
-    UnconfirmedCreate, UnconfirmedRequest,
+    InFlightCreateRequest, InFlightRequest, LoadedUnconfirmedCreate, NotAppliedCreate,
+    NotIssuedCreate, NotIssuedRequest, UnconfirmedCreate, UnconfirmedRequest,
 };
 use client_token::{CreateSendToken, NotIssuedPhase, TerminallyFailedRequest, UnconfirmedPhase};
 pub(crate) use client_token::{FreshCreate, TerminallyFailedCreate, UnsentCreate};

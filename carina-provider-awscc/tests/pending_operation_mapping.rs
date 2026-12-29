@@ -1985,6 +1985,7 @@ async fn resume_at_thirty_five_hours_keeps_client_token_and_creation_time() {
     let mut expected = original.clone();
     expected["resends"] = json!(original["resends"].as_u64().expect("original resend count") + 1);
     expected["poll_after_secs"] = json!(poll_after_secs);
+    expected["new_client_token_forbidden"] = json!(true);
     assert_eq!(
         serde_json::to_value(token).expect("serialize resent create continuation"),
         expected
@@ -3937,6 +3938,116 @@ async fn rejected_resume_of_a_stored_not_issued_create_keeps_the_row() {
             .as_str()
             .expect("stored client token")]
     );
+}
+
+/// Resume `stored_row` in a new provider and drop the call once `sends` creates
+/// were accepted. The host keeps the row it loaded, so the caller resumes the same
+/// row again. Returns the service and the result of a resume that finished first.
+async fn resume_and_drop_after_sends(
+    stored_row: &JsonValue,
+    sends: usize,
+) -> (
+    Arc<ScriptedCloudControl>,
+    Option<Result<carina_core::provider::ResumeOutcome, ResumeFailureKind>>,
+) {
+    let (provider, service) = provider_with_script([
+        (
+            "CreateResource",
+            vec![
+                mutation_reply_without_identifier("accepted-1"),
+                mutation_reply_without_identifier("accepted-2"),
+            ],
+        ),
+        (
+            "GetResourceRequestStatus",
+            vec![
+                status_reply_with_error_code(
+                    "FAILED",
+                    None,
+                    Some("Throttling"),
+                    Some("Rate exceeded"),
+                ),
+                status_reply("IN_PROGRESS", None, None),
+            ],
+        ),
+    ])
+    .await;
+    let request = resume_request_for_token(vpc_resource(), &create_token(stored_row.clone())).await;
+    let sent = async {
+        while service.calls("CreateResource") < sends {
+            service.call_recorded.notified().await;
+        }
+    };
+    let result = tokio::select! {
+        result = provider.resume_create(request) => {
+            Some(result.map_err(|failure| failure.into_kind()))
+        }
+        () = sent => None,
+    };
+    (service, result)
+}
+
+fn assert_failed_resume_leaves_no_resource(
+    result: Option<Result<carina_core::provider::ResumeOutcome, ResumeFailureKind>>,
+) {
+    let Some(Err(ResumeFailureKind::NoResource(error))) = result else {
+        panic!("a create that a resume finds failed must be reported as failed: {result:?}");
+    };
+    assert!(
+        error
+            .into_host_for_test()
+            .to_string()
+            .contains("Rate exceeded")
+    );
+}
+
+// Issue #690: a resume does not save the token it is polling, so a new
+// ClientToken sent by a killed resume is unknown to the next apply.
+#[tokio::test(start_paused = true)]
+async fn killed_resume_of_a_failed_in_flight_create_does_not_create_twice() {
+    let stored_row = json!({
+        "phase": "in_flight",
+        "request": "failed-create",
+        "attempt": 0,
+        "poll_after_secs": 5,
+    });
+
+    let (first, first_result) = resume_and_drop_after_sends(&stored_row, 1).await;
+    let (second, second_result) = resume_and_drop_after_sends(&stored_row, 1).await;
+
+    let mut sent = request_client_tokens(&first, "CreateResource");
+    sent.extend(request_client_tokens(&second, "CreateResource"));
+    assert!(
+        sent.is_empty(),
+        "a resume must not send an unrecorded create; sent {} with different client tokens",
+        sent.len()
+    );
+    assert_failed_resume_leaves_no_resource(first_result);
+    assert_failed_resume_leaves_no_resource(second_result);
+}
+
+#[tokio::test(start_paused = true)]
+async fn killed_resume_of_an_unconfirmed_create_that_fails_does_not_create_twice() {
+    for mut stored_row in [
+        json!({"phase": "unconfirmed", "attempt": 0, "resends": 1}),
+        json!({"phase": "not_issued", "attempt": 1}),
+    ] {
+        stored_row["client_token"] = json!(TEST_CLIENT_TOKEN);
+        stored_row["client_token_created_at_unix_secs"] = json!(unix_time_secs());
+
+        let (first, first_result) = resume_and_drop_after_sends(&stored_row, 2).await;
+        let (second, second_result) = resume_and_drop_after_sends(&stored_row, 2).await;
+
+        for service in [first, second] {
+            assert_eq!(
+                request_client_tokens(&service, "CreateResource"),
+                [TEST_CLIENT_TOKEN],
+                "a resume must send only the recorded client token: {stored_row}"
+            );
+        }
+        assert_failed_resume_leaves_no_resource(first_result);
+        assert_failed_resume_leaves_no_resource(second_result);
+    }
 }
 
 #[tokio::test(start_paused = true)]

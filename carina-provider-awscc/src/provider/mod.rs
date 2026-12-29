@@ -46,8 +46,8 @@ pub(crate) use cloudcontrol::UnsentCreate;
 pub use cloudcontrol::{
     CcCreateOperation, CcCreateToken, CcDeleteToken, CcLoadedCreateOperation, CcRequestPhase,
     CcUpdateToken, ClientToken, InFlightCreate, InFlightCreateRequest, InFlightRequest,
-    NotAppliedCreate, NotIssuedCreate, NotIssuedRequest, RequestToken, UnconfirmedCreate,
-    UnconfirmedRequest,
+    LoadedUnconfirmedCreate, NotAppliedCreate, NotIssuedCreate, NotIssuedRequest, RequestToken,
+    UnconfirmedCreate, UnconfirmedRequest,
 };
 pub use normalizer::{
     canonicalize_string_or_list_states_impl, normalize_state_string_dsl_transforms_impl,
