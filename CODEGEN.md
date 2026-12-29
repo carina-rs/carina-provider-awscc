@@ -124,14 +124,16 @@ and issued poll send errors. There is no pre-create GetResource. No ownership fi
 are persisted: not-issued tokens contain phase, attempt, client_token,
 poll_after_secs and an optional client_token_created_at_unix_secs; unconfirmed tokens
 add resends; in-flight tokens contain phase,
-request, attempt, optional identifier and poll_after_secs. Read-back tokens contain
+request, attempt, optional identifier and poll_after_secs. Unconfirmed and in-flight
+tokens of a create that a resume sent again also carry
+new_client_token_forbidden: true, because WASM polls it like any other create. Read-back tokens contain
 phase, identifier and resource_type. Every token shape written by a released version
 must keep decoding: add only optional fields.
 
 | Outcome | W1 | Observation and result |
 | --- | --- | --- |
 | Class A: AlreadyExists, including CANCEL_COMPLETE and any resend | Either | No read, no record, no resend. Preserve code and status message; ownership remediation requires an identifier from the event or issued handle. Without one, leave the plain failure with its existing retryability. |
-| Other failure, no identifier in the event or issued handle | Either | Resend only for FAILED with a retryable message and attempts remaining; otherwise no resource. CANCEL_COMPLETE never resends. Never preserve a terminal request as in flight. |
+| Other failure, no identifier in the event or issued handle | Either | Resend with a new ClientToken only for FAILED with a retryable message and attempts remaining, in the apply that recorded the create; otherwise no resource. A resume never does this, including after it re-sent the recorded ClientToken: the host keeps the loaded row while a resume runs, so a killed resume would lose the new request. CANCEL_COMPLETE never resends. Never preserve a terminal request as in flight. |
 | Class B: refused, identifier known | Yes | Read: found records; not found leaves no resource; read error records the failed observation. |
 | Class C: uncertain, identifier known | Yes | Read and record every observation, including absence or a read failure. |
 | Other failure, identifier known | No | Read: found or read error leaves no resource with ownership remediation; not found leaves a plain failure. For a throttling-type message, NotFound is Transient: nothing exists, so the plain failure's classification applies. Main recorded this cell. |

@@ -11,7 +11,8 @@ use super::AwsccProvider;
 use super::cloudcontrol::{NotAppliedCreate, NotIssuedCreate, TerminallyFailedCreate};
 use super::error_helpers::{CloudControlOperationFailure, CreateOwnershipConflict};
 use super::operations::{
-    cloudcontrol_create_failure, create_max_attempts, create_retry_delay, handler_failure_retryable,
+    CcPollAttempt, cloudcontrol_create_failure, create_max_attempts, create_retry_delay,
+    handler_failure_retryable,
 };
 use super::read_back::{ReadBackCompletion, ReadBackContinuation};
 use crate::schemas::config::{AwsccSchemaConfig, IdentifierOrigin};
@@ -115,22 +116,28 @@ impl ClassifiedCreateFailure {
     pub(crate) fn retry_without_identifier(
         self,
         config: &AwsccSchemaConfig,
+        attempt: &impl CcPollAttempt,
     ) -> Result<(NotIssuedCreate, u32), Self> {
-        match self {
-            Self {
-                class: FailureClass::Other { failure, .. },
-                details,
-            } if matches!(failure.status(), OperationStatus::Failed)
-                && failure
-                    .identifier()
-                    .is_none_or(|id| AppliedIdentifier::new(id).is_err())
-                && handler_failure_retryable(&details.message)
-                && failure.attempt() < create_max_attempts(config) =>
+        let Self { class, details } = self;
+        match class {
+            FailureClass::Other { failure, policy }
+                if matches!(failure.status(), OperationStatus::Failed)
+                    && failure
+                        .identifier()
+                        .is_none_or(|id| AppliedIdentifier::new(id).is_err())
+                    && handler_failure_retryable(&details.message) =>
             {
-                let poll_after_secs = create_retry_delay(failure.attempt());
-                Ok((failure.retry_after_terminal_failure(), poll_after_secs))
+                match failure.retry_after_terminal_failure(create_max_attempts(config), attempt) {
+                    Ok((create, failed_attempt)) => {
+                        Ok((create, create_retry_delay(failed_attempt)))
+                    }
+                    Err(failure) => Err(Self {
+                        class: FailureClass::Other { failure, policy },
+                        details,
+                    }),
+                }
             }
-            failure => Err(failure),
+            class => Err(Self { class, details }),
         }
     }
 

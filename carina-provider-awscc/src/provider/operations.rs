@@ -52,8 +52,8 @@ use super::tags::wire_tags_are_empty;
 use super::update::{UpdatePatchPlan, build_update_patches};
 use super::{
     AwsccProvider, CcCreateOperation, CcCreateToken, CcDeleteToken, CcLoadedCreateOperation,
-    CcRequestPhase, CcUpdateToken, InFlightCreateRequest, NotIssuedRequest, UnconfirmedCreate,
-    get_schema_config,
+    CcRequestPhase, CcUpdateToken, InFlightCreateRequest, LoadedUnconfirmedCreate,
+    NotIssuedRequest, UnconfirmedCreate, get_schema_config,
 };
 use crate::provider::cloudcontrol::{
     CcCreatePending, CcCreateSend, CcCreateStatus, FreshCreate, InFlightCreate, NotAppliedCreate,
@@ -1055,10 +1055,11 @@ impl AwsccProvider {
         &self,
         resource: &Resource<impl Sized, NoPlaceholder, AbsoluteBindingAddress, impl Sized>,
         config: &AwsccSchemaConfig,
-        token: UnconfirmedCreate,
+        token: LoadedUnconfirmedCreate,
         attempt: U,
     ) -> Result<U::Step, U::Verdict> {
-        let pending = match self.prepare_unconfirmed_create(resource, config, &token) {
+        let resend = token.for_resend();
+        let pending = match self.prepare_unconfirmed_create(resource, config, &resend) {
             Ok((desired_state, fresh_token)) => {
                 self.send_unconfirmed_create(
                     config.aws_type_name,
@@ -1405,12 +1406,14 @@ impl AwsccProvider {
         failure: ClassifiedCreateFailure,
     ) -> Result<U::Step, U::Verdict> {
         let (poll, failure) = match poll {
-            CcOperationPoll::Unissued(attempt) => match failure.retry_without_identifier(config) {
-                Ok((token, poll_after_secs)) => {
-                    return attempt.pending(token.into(), poll_after_secs);
+            CcOperationPoll::Unissued(attempt) => {
+                match failure.retry_without_identifier(config, &attempt) {
+                    Ok((token, poll_after_secs)) => {
+                        return attempt.pending(token.into(), poll_after_secs);
+                    }
+                    Err(failure) => (CcOperationPoll::Unissued(attempt), failure),
                 }
-                Err(failure) => (CcOperationPoll::Unissued(attempt), failure),
-            },
+            }
             issued => (issued, failure),
         };
         let fallback = match &poll {
@@ -1727,7 +1730,7 @@ impl AwsccProvider {
                         .await
                 }
                 CcOperationResume::Issued(resumed) => {
-                    let token = CcCreateToken::from(token);
+                    let token = CcCreateToken::from(CcCreateOperation::from(token));
                     let poll_after_secs = token.poll_after_secs();
                     resumed.pending(token, poll_after_secs)
                 }
@@ -1917,21 +1920,6 @@ impl AwsccProvider {
         resume: CcOperationResume<U, U::Resumed>,
         failure: ClassifiedCreateFailure,
     ) -> Result<U::Step, U::Verdict> {
-        let (resume, failure) = match resume {
-            CcOperationResume::Unissued(attempt) => {
-                match failure.retry_without_identifier(config) {
-                    Ok((token, poll_after_secs)) => {
-                        return attempt.resend().pending(
-                            token.into(),
-                            Sent::AllRequestAttributes,
-                            poll_after_secs,
-                        );
-                    }
-                    Err(failure) => (CcOperationResume::Unissued(attempt), failure),
-                }
-            }
-            issued => (issued, failure),
-        };
         let fallback = match &resume {
             CcOperationResume::Unissued(_) => None,
             CcOperationResume::Issued(resumed) => Some(resumed.identifier().clone()),

@@ -265,8 +265,9 @@ async fn start_create(provider: &AwsccProvider, resource: &ProviderReadyResource
     token
 }
 
+// Only the apply that recorded a create may send it again with a new ClientToken,
+// so the resend always goes through poll; callers choose the seam of the last step.
 async fn resend_after_failure(
-    seam: Seam,
     provider: &AwsccProvider,
     service: &ScriptedCloudControl,
     resource: &ProviderReadyResource,
@@ -276,10 +277,14 @@ async fn resend_after_failure(
 ) -> CcCreateToken {
     let attempt = token.attempt();
     let creates = service.calls("CreateResource");
-    let (scheduled, delay) =
-        expect_create_pending(seam.step(provider, resource, token).await.unwrap_or_else(
-            |result| panic!("{case}: retryable failure must schedule resend: {result:?}"),
-        ));
+    let (scheduled, delay) = expect_create_pending(
+        Seam::Poll
+            .step(provider, resource, token)
+            .await
+            .unwrap_or_else(|result| {
+                panic!("{case}: retryable failure must schedule resend: {result:?}")
+            }),
+    );
     checks.equal(
         matches!(
             &scheduled,
@@ -298,7 +303,8 @@ async fn resend_after_failure(
     );
     checks.calls(service, creates, 0, case);
     let (resent, delay) = expect_create_pending(
-        seam.step(provider, resource, scheduled)
+        Seam::Poll
+            .step(provider, resource, scheduled)
             .await
             .unwrap_or_else(|result| {
                 panic!("{case}: scripted resend must be accepted: {result:?}")
@@ -589,12 +595,13 @@ async fn uncertain_without_identifier_non_retryable(seam: Seam) {
     checks.finish();
 }
 
-async fn uncertain_without_identifier_retries_with_budget(seam: Seam) {
+#[tokio::test(start_paused = true)]
+async fn poll_uncertain_without_identifier_retries_with_budget() {
     let resource = role_resource().await;
     let mut checks = Checks::default();
     for code in UNCERTAIN_CODES.into_iter().chain(REFUSED_CODES.map(Some)) {
         let case = format!(
-            "code={} case={seam:?}/no-identifier/retryable/budget-remains",
+            "code={} case=Poll/no-identifier/retryable/budget-remains",
             code.unwrap_or("<none>")
         );
         let (provider, service) = provider_with_script([
@@ -618,16 +625,8 @@ async fn uncertain_without_identifier_retries_with_budget(seam: Seam) {
         ])
         .await;
         let token = start_create(&provider, &resource).await;
-        let token = resend_after_failure(
-            seam,
-            &provider,
-            &service,
-            &resource,
-            token,
-            &mut checks,
-            &case,
-        )
-        .await;
+        let token =
+            resend_after_failure(&provider, &service, &resource, token, &mut checks, &case).await;
         checks.calls(&service, 2, 0, &case);
         checks.equal(
             service.calls("GetResourceRequestStatus"),
@@ -643,6 +642,45 @@ async fn uncertain_without_identifier_retries_with_budget(seam: Seam) {
             &case,
             "resent request token",
         );
+    }
+    checks.finish();
+}
+
+#[tokio::test(start_paused = true)]
+async fn resume_uncertain_without_identifier_does_not_retry_with_budget() {
+    let resource = role_resource().await;
+    let mut checks = Checks::default();
+    for code in UNCERTAIN_CODES.into_iter().chain(REFUSED_CODES.map(Some)) {
+        let case = format!(
+            "code={} case=Resume/no-identifier/retryable/budget-remains",
+            code.unwrap_or("<none>")
+        );
+        let (provider, service) = provider_with_script([
+            (
+                "CreateResource",
+                vec![mutation_reply_without_identifier("uncertain-first")],
+            ),
+            (
+                "GetResourceRequestStatus",
+                vec![status_reply_with_error_code(
+                    "FAILED",
+                    None,
+                    code,
+                    Some(RETRYABLE_MESSAGE),
+                )],
+            ),
+        ])
+        .await;
+        let token = start_create(&provider, &resource).await;
+        let result = Seam::Resume.step(&provider, &resource, token).await;
+        checks.calls(&service, 1, 0, &case);
+        checks.equal(
+            matches!(result, Err(TestCreateVerdict::NotCreated(_))),
+            true,
+            &case,
+            "not created",
+        );
+        checks.failure_details(&result, code, RETRYABLE_MESSAGE, &case);
     }
     checks.finish();
 }
@@ -678,16 +716,8 @@ async fn uncertain_without_identifier_exhausted(seam: Seam) {
         .await;
         let mut token = start_create(&provider, &resource).await;
         for _ in 0..RETRIES {
-            token = resend_after_failure(
-                seam,
-                &provider,
-                &service,
-                &resource,
-                token,
-                &mut checks,
-                &case,
-            )
-            .await;
+            token = resend_after_failure(&provider, &service, &resource, token, &mut checks, &case)
+                .await;
         }
         checks.equal(token.attempt(), RETRIES, &case, "exhausted attempt");
         let result = seam.step(&provider, &resource, token).await;
@@ -786,7 +816,6 @@ async fn already_exists_after_resend_with_identifier(seam: Seam) {
                 let mut token = start_create(&provider, &resource).await;
                 for _ in 0..resends {
                     token = resend_after_failure(
-                        seam,
                         &provider,
                         &service,
                         &resource,
@@ -832,16 +861,8 @@ async fn already_exists_after_resend_without_identifier(seam: Seam) {
         .await;
         let mut token = start_create(&provider, &resource).await;
         for _ in 0..resends {
-            token = resend_after_failure(
-                seam,
-                &provider,
-                &service,
-                &resource,
-                token,
-                &mut checks,
-                &case,
-            )
-            .await;
+            token = resend_after_failure(&provider, &service, &resource, token, &mut checks, &case)
+                .await;
         }
         let result = seam.step(&provider, &resource, token).await;
         checks.calls(&service, resends + 1, 0, &case);
@@ -910,11 +931,6 @@ both_seams!(
     poll_uncertain_without_identifier_non_retryable_is_no_resource,
     resume_uncertain_without_identifier_non_retryable_is_no_resource,
     uncertain_without_identifier_non_retryable
-);
-both_seams!(
-    poll_uncertain_without_identifier_retries_with_budget,
-    resume_uncertain_without_identifier_retries_with_budget,
-    uncertain_without_identifier_retries_with_budget
 );
 both_seams!(
     poll_uncertain_without_identifier_exhausted_is_no_resource,
@@ -1550,9 +1566,13 @@ async fn already_exists_after_resend_ownership_table(seam: Seam) {
             .await;
             let token = start_create(&provider, &resource).await;
             let (scheduled, _) =
-                expect_create_pending(seam.step(&provider, &resource, token).await.unwrap());
-            let (accepted, _) =
-                expect_create_pending(seam.step(&provider, &resource, scheduled).await.unwrap());
+                expect_create_pending(Seam::Poll.step(&provider, &resource, token).await.unwrap());
+            let (accepted, _) = expect_create_pending(
+                Seam::Poll
+                    .step(&provider, &resource, scheduled)
+                    .await
+                    .unwrap(),
+            );
             let result = seam.step(&provider, &resource, accepted).await;
             assert_verdict(&result, expected, ReadResult::Found, identifier);
             assert_already_exists(terminal_error(&result), identifier);

@@ -141,7 +141,11 @@ failure. The three ownership remediations are never transient. A plain failure
 keeps its existing retryability.
 
 For other FAILED outcomes without an identifier, a retryable message may schedule
-a fresh token while attempts remain; otherwise leave no resource. CANCEL_COMPLETE
+a fresh token while attempts remain, but only in the apply that recorded the create;
+otherwise leave no resource. A resume never mints a fresh token: the host keeps the
+loaded row while a resume runs, so a killed resume would lose the new request and the
+next apply could create a second resource. Re-sending a loaded create sets the optional
+token field `new_client_token_forbidden`, which polls of that create obey. CANCEL_COMPLETE
 never resends, even with a retryable message. Never keep a terminal
 request in flight. An expired token completes a found read only with W1; not found
 leaves no resource and a read error remains pending. Poll, resume, expired-token
