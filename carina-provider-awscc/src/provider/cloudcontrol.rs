@@ -266,12 +266,13 @@ mod client_token {
     /// Whether a create that terminally fails may be sent again with a new ClientToken.
     ///
     /// The host keeps the row it loaded while a resume runs, so a new ClientToken sent
-    /// by a killed resume would be unknown to the next apply (issue #690). Only
-    /// `Allowed` lets the attempt number count against the retry limit.
+    /// by a killed resume would be unknown to the next apply (issue #690).
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
     #[serde(from = "CreateRetryWire", into = "CreateRetryWire")]
     enum CreateRetry {
-        /// The running apply recorded this create before sending it.
+        /// Not re-sent by a resume. A retry is possible up to the attempt limit, but
+        /// only from a poll: a loaded in-flight create is `Allowed` too, and a resume
+        /// has no `CcPollAttempt` to retry with.
         Allowed { attempt: u32 },
         /// The create was loaded from state and sent again by a resume.
         Forbidden { attempt: u32 },
@@ -598,8 +599,9 @@ mod client_token {
         InFlight(InFlightCreateRequest),
     }
 
-    /// An unconfirmed create loaded from state. It can be sent only through
-    /// `for_resend`, which forbids a later retry with a new ClientToken.
+    /// An unconfirmed create loaded from state. Resumes send it through `for_resend`,
+    /// which forbids a later retry with a new ClientToken. Converting it back to a
+    /// `CcCreateOperation` is for keeping the row as loaded, not for sending it.
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct LoadedUnconfirmedCreate(UnconfirmedCreate);
 
