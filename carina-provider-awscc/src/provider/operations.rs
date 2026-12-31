@@ -1039,12 +1039,14 @@ impl AwsccProvider {
         let now_unix_secs = unix_timestamp_now()?;
         let token = token.check_resend(now_unix_secs).ok_or_else(|| {
             ProviderError::api_error(concat!(
-                "the create's outcome is unknown, and it is no longer safe to send it again: ",
+                // The host prints the recovery steps below this error (carina#4947). The link
+                // covers hosts that expect the steps here.
+                "the resource may have been created, but the create cannot be resumed: ",
                 "Cloud Control accepts a client token as the same request for only 36 hours, ",
                 "and this request may be older. Later applies will not resume it. ",
-                "Check whether the resource exists, replace its definition with a `removed` ",
-                "block and apply, then restore the definition, adding an `import` block if ",
-                "the resource exists"
+                "Check whether this request created the resource. For the steps in both cases, see ",
+                "https://carina-rs.dev/guides/state-management/",
+                "#recovering-from-an-unfinished-create"
             ))
             .for_resource(resource.id.clone())
         })?;

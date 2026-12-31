@@ -1852,6 +1852,18 @@ fn unconfirmed_create_token_json(client_token_created_at_unix_secs: Option<u64>)
     token
 }
 
+/// The host prints the steps whenever the unfinished create stays in state; it does not inspect
+/// this text. Steps written here as well can go stale: replacing the definition with a `removed`
+/// block deletes the resources that read it (#697).
+fn leads_to_host_recovery_steps(message: &str) -> bool {
+    message.contains("the create cannot be resumed")
+        && message.contains("Later applies will not resume it")
+        && message.contains(
+            "https://carina-rs.dev/guides/state-management/#recovering-from-an-unfinished-create",
+        )
+        && !message.contains("`removed`")
+}
+
 fn unconfirmed_create_times_outside_resend_window() -> [(&'static str, Option<u64>); 4] {
     let now = unix_time_secs();
     [
@@ -1887,10 +1899,7 @@ async fn resume_preserves_unconfirmed_creates_outside_resend_window_without_send
         assert_eq!(preserved, original, "{label}");
         assert_eq!(pending.identifier(), None, "{label}");
         let message = error.into_host_for_test().to_string();
-        assert!(
-            message.contains("Later applies will not resume it"),
-            "{label}: {message}"
-        );
+        assert!(leads_to_host_recovery_steps(&message), "{label}: {message}");
     }
 }
 
@@ -1952,10 +1961,7 @@ async fn poll_preserves_unconfirmed_creates_and_issued_identifiers_outside_resen
             );
             assert_eq!(identifier, expected_identifier, "{label}");
             let message = error.into_host_for_test().to_string();
-            assert!(
-                message.contains("Later applies will not resume it"),
-                "{label}: {message}"
-            );
+            assert!(leads_to_host_recovery_steps(&message), "{label}: {message}");
         }
     }
 }
@@ -3860,12 +3866,8 @@ async fn resume_does_not_resend_a_stored_not_issued_create_after_the_client_toke
     expected["phase"] = json!("unconfirmed");
     expected["resends"] = json!(1);
     assert_eq!(preserved, expected);
-    assert!(
-        error
-            .into_host_for_test()
-            .to_string()
-            .contains("Later applies will not resume it")
-    );
+    let message = error.into_host_for_test().to_string();
+    assert!(leads_to_host_recovery_steps(&message), "{message}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -3897,12 +3899,8 @@ async fn resume_without_creation_time_does_not_resend_a_stored_not_issued_create
     expected["phase"] = json!("unconfirmed");
     expected["resends"] = json!(1);
     assert_eq!(preserved, expected);
-    assert!(
-        error
-            .into_host_for_test()
-            .to_string()
-            .contains("Later applies will not resume it")
-    );
+    let message = error.into_host_for_test().to_string();
+    assert!(leads_to_host_recovery_steps(&message), "{message}");
 }
 
 #[tokio::test(start_paused = true)]
