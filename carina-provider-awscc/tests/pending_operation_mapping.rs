@@ -1852,9 +1852,9 @@ fn unconfirmed_create_token_json(client_token_created_at_unix_secs: Option<u64>)
     token
 }
 
-/// The host prints the steps when the error says that the create cannot be resumed. Steps written
-/// here as well can go stale: replacing the definition with a `removed` block deletes the
-/// resources that read it (#697).
+/// The host prints the steps whenever the unfinished create stays in state; it does not inspect
+/// this text. Steps written here as well can go stale: replacing the definition with a `removed`
+/// block deletes the resources that read it (#697).
 fn leads_to_host_recovery_steps(message: &str) -> bool {
     message.contains("the create cannot be resumed")
         && message.contains("Later applies will not resume it")
