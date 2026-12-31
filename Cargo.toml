@@ -5,7 +5,7 @@ members = [
 resolver = "3"
 
 [workspace.package]
-version = "0.20.0"
+version = "0.21.0"
 
 # Every crate in this workspace must build against the same carina and
 # carina-aws-types revisions; pin them once here so they cannot drift apart.
@@ -16,5 +16,5 @@ carina-plugin-sdk = { git = "https://github.com/carina-rs/carina", rev = "6c7d56
 carina-provider-protocol = { git = "https://github.com/carina-rs/carina", rev = "6c7d56a1a57ae67053f9ec4ae54ee8a54a23ca08" }
 carina-provider-resolver = { git = "https://github.com/carina-rs/carina", rev = "6c7d56a1a57ae67053f9ec4ae54ee8a54a23ca08" }
 # Disable defaults here so every inherited dependency uses explicit service features.
-carina-aws-types = { git = "https://github.com/carina-rs/carina-provider-aws", rev = "a6a77f42dd879b183308164215fdad837ecb47c6", default-features = false }
-carina-docgen = { git = "https://github.com/carina-rs/carina-provider-aws", rev = "a6a77f42dd879b183308164215fdad837ecb47c6" }
+carina-aws-types = { git = "https://github.com/carina-rs/carina-provider-aws", rev = "86b88fdecd72431483ec241e182f246f80506425", default-features = false }
+carina-docgen = { git = "https://github.com/carina-rs/carina-provider-aws", rev = "86b88fdecd72431483ec241e182f246f80506425" }
